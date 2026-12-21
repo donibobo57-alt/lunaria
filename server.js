@@ -356,7 +356,9 @@ route('put', '/password', (req, user) => {
 
 // OWNER : sauvegardes complètes et réglages globaux de Lunaria.
 const BACKUP_DIR = process.env.BACKUP_DIR || path.join(__dirname, 'backups');
-const BACKUP_TABLES = ['users','email_verifications','scripts','bot_slots','bot_installs','installs','sessions','friendships','private_messages','settings','notifications','creator_ratings','script_ratings','bot_custom_scripts'];
+function getBackupTables() {
+  return db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(row=>row.name);
+}
 const SUPABASE_URL = 'https://zzobvavbaflmwxwdyfnz.supabase.co';
 const SUPABASE_BACKUP_BUCKET = 'lunaria-private-backups';
 const SUPABASE_KEY = process.env.SUPABASE_SECRET_KEY || '';
@@ -416,7 +418,7 @@ async function listRemoteBackups(strict=false) {
 }
 async function uploadRemoteBackup(name,snapshot) {
   await ensureBackupBucket();
-  await storageRequest('/object/'+SUPABASE_BACKUP_BUCKET+'/'+encodeURIComponent(name+'.enc'),{method:'POST',headers:{'Content-Type':'application/octet-stream','x-upsert':'true'},body:encryptBackup(snapshot)});
+  await storageRequest('/object/'+SUPABASE_BACKUP_BUCKET+'/'+encodeURIComponent(name.endsWith('.json.enc')?name:name+'.enc'),{method:'POST',headers:{'Content-Type':'application/octet-stream','x-upsert':'true'},body:encryptBackup(snapshot)});
 }
 async function downloadRemoteBackup(name) {
   const response=await storageRequest('/object/'+SUPABASE_BACKUP_BUCKET+'/'+encodeURIComponent(name));
@@ -429,34 +431,54 @@ function readSetting(key, fallback) { const row=db.prepare('SELECT value FROM se
 function writeSetting(key,value) { db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,value); }
 function listBackups() {
   fs.mkdirSync(BACKUP_DIR,{recursive:true});
-  return fs.readdirSync(BACKUP_DIR).filter(name=>/^lunaria-full-\d{8}T\d{6}Z\.json$/.test(name)).map(name=>{const file=path.join(BACKUP_DIR,name),stat=fs.statSync(file);return {name,createdAt:stat.mtime.toISOString(),size:stat.size};}).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+  return fs.readdirSync(BACKUP_DIR).filter(name=>/^lunaria-full-\d{8}T\d{6}Z\.json(?:\.enc)?$/.test(name)).map(name=>{const file=path.join(BACKUP_DIR,name),stat=fs.statSync(file);return {name,createdAt:stat.mtime.toISOString(),size:stat.size,encrypted:name.endsWith('.enc'),remote:false};}).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
 }
 function restoreSnapshot(snapshot) {
-  if(snapshot.format!=='lunaria-full-v1'||!snapshot.tables||BACKUP_TABLES.some(t=>!['email_verifications','creator_ratings','script_ratings','bot_custom_scripts'].includes(t)&&!Array.isArray(snapshot.tables[t]))) fail('Sauvegarde invalide.');
-  snapshot.tables.email_verifications ||= []; snapshot.tables.creator_ratings ||= []; snapshot.tables.script_ratings ||= []; snapshot.tables.bot_custom_scripts ||= [];
-  const order=['users','email_verifications','scripts','bot_slots','bot_installs','installs','sessions','friendships','private_messages','settings','notifications','creator_ratings','script_ratings','bot_custom_scripts'];
+  if(!['lunaria-full-v1','lunaria-full-v2'].includes(snapshot.format)||!snapshot.tables||typeof snapshot.tables!=='object') fail('Sauvegarde invalide.');
+  const available=new Set(getBackupTables()), order=getBackupTables();
+  for(const table of Object.keys(snapshot.tables)) if(!available.has(table)) fail('La sauvegarde contient une table inconnue : '+table);
   db.pragma('foreign_keys = OFF');
-  try { db.transaction(()=>{for(const table of [...order].reverse()) db.prepare('DELETE FROM "'+table+'"').run();
-    for(const table of order){const columns=db.prepare('PRAGMA table_info("'+table+'")').all().map(c=>c.name);
-      for(const row of snapshot.tables[table]){const keys=Object.keys(row).filter(k=>columns.includes(k));if(!keys.length)continue;
-        db.prepare('INSERT INTO "'+table+'" ('+keys.map(k=>'"'+k+'"').join(',')+') VALUES ('+keys.map(()=>'?').join(',')+')').run(...keys.map(k=>row[k]));}
-    }} )();
+  try {
+    db.transaction(()=>{
+      for(const table of [...order].reverse()) if(Array.isArray(snapshot.tables[table])) db.prepare('DELETE FROM "'+table+'"').run();
+      for(const table of order) {
+        const rows=snapshot.tables[table]; if(!Array.isArray(rows)) continue;
+        const columns=db.prepare('PRAGMA table_info("'+table+'")').all().map(c=>c.name);
+        for(const row of rows) {
+          const keys=Object.keys(row).filter(k=>columns.includes(k)); if(!keys.length) continue;
+          db.prepare('INSERT INTO "'+table+'" ('+keys.map(k=>'"'+k+'"').join(',')+') VALUES ('+keys.map(()=>'?').join(',')+')').run(...keys.map(k=>row[k]));
+        }
+      }
+    })();
   } finally { db.pragma('foreign_keys = ON'); }
 }
 async function createFullBackup(reason='manual') {
   if(backupRunning) return {ok:false,message:'Une sauvegarde est déjà en cours.'}; backupRunning=true;
   try {
-    fs.mkdirSync(BACKUP_DIR,{recursive:true}); const tables={};
-    for(const table of BACKUP_TABLES) tables[table]=db.prepare('SELECT * FROM "'+table+'"').all();
-    const snapshot={format:'lunaria-full-v1',createdAt:new Date().toISOString(),reason,tables};
-    const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z'); const name='lunaria-full-'+stamp+'.json';
-    fs.writeFileSync(path.join(BACKUP_DIR,name),JSON.stringify(snapshot),{mode:0o600,flag:'wx'});
+    fs.mkdirSync(BACKUP_DIR,{recursive:true});
+    if(!SUPABASE_KEY) throw new Error('Clé de chiffrement absente : aucune sauvegarde contenant des tokens ne sera écrite en clair.');
+    const tables={}, tableNames=getBackupTables();
+    db.transaction(()=>{for(const table of tableNames) tables[table]=db.prepare('SELECT * FROM "'+table+'"').all();})();
+    const snapshot={format:'lunaria-full-v2',createdAt:new Date().toISOString(),reason,tableNames,tableCounts:Object.fromEntries(tableNames.map(table=>[table,tables[table].length])),tables};
+    const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z'); const name='lunaria-full-'+stamp+'.json.enc';
+    fs.writeFileSync(path.join(BACKUP_DIR,name),encryptBackup(snapshot),{mode:0o600,flag:'wx'});
+    // Chiffre aussi les anciennes sauvegardes locales en clair avant de les conserver.
+    for(const legacy of listBackups().filter(item=>item.name.endsWith('.json'))) {
+      const legacyPath=path.join(BACKUP_DIR,legacy.name), encryptedPath=legacyPath+'.enc';
+      try {
+        const legacySnapshot=JSON.parse(fs.readFileSync(legacyPath,'utf8'));
+        fs.writeFileSync(encryptedPath,encryptBackup(legacySnapshot),{mode:0o600,flag:'wx'});
+        fs.unlinkSync(legacyPath);
+      } catch(error) {
+        console.error('[Lunaria] Migration d’une ancienne sauvegarde locale impossible:',legacy.name,error.message);
+      }
+    }
     const files=listBackups(); for(const old of files.slice(12)) fs.unlinkSync(path.join(BACKUP_DIR,old.name));
     let remote=false, remoteError='';
     try { await uploadRemoteBackup(name,snapshot); remote=true; }
     catch(error) { remoteError=error.message; console.error('[Lunaria] Copie distante impossible:',remoteError); }
     lastAutomaticBackup=Date.now();
-    return {ok:true,name,createdAt:snapshot.createdAt,size:fs.statSync(path.join(BACKUP_DIR,name)).size,remote,remoteError};
+    return {ok:true,name,createdAt:snapshot.createdAt,size:fs.statSync(path.join(BACKUP_DIR,name)).size,remote,remoteError,tableCount:tableNames.length,recordCount:Object.values(snapshot.tableCounts).reduce((sum,count)=>sum+count,0),includedTables:tableNames};
   } finally { backupRunning=false; }
 }
 async function restoreLatestBackup() {
@@ -468,7 +490,8 @@ async function restoreLatestBackup() {
     return {name:remote.name,createdAt:remote.createdAt,remote:true};
   }
   if(!local) fail('Aucune sauvegarde disponible.');
-  const snapshot=JSON.parse(fs.readFileSync(path.join(BACKUP_DIR,local.name),'utf8'));
+  const bytes=fs.readFileSync(path.join(BACKUP_DIR,local.name));
+  const snapshot=local.name.endsWith('.enc')?decryptBackup(bytes):JSON.parse(bytes.toString('utf8'));
   restoreSnapshot(snapshot);
   return {name:local.name,createdAt:local.createdAt,remote:false};
 }
