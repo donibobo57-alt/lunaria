@@ -297,7 +297,6 @@ function registerRoutes(app, route) {
   route('post','/bots/:slot/import-github',async(req,user)=>{
     const slot=Number(req.params.slot),body=req.body||{};
     if(![1,2,3].includes(slot))throw new Error('Emplacement invalide.');
-    if(db.prepare("SELECT value FROM settings WHERE key='tokens_locked'").get()?.value==='true')throw new Error('L’ajout de scripts est temporairement verrouillé par l’Owner.');
     if(!db.prepare('SELECT 1 FROM bot_slots WHERE user_id=? AND slot=?').get(user.id,slot))throw new Error('Connecte d’abord un bot à cet emplacement.');
     const owner=String(body.owner||'').trim(),repo=String(body.repo||'').trim(),branch=String(body.branch||'').trim();
     if(!/^[A-Za-z0-9_.-]{1,100}$/.test(owner)||!/^[A-Za-z0-9_.-]{1,100}$/.test(repo)||!/^[A-Za-z0-9_.-]{1,100}$/.test(branch))throw new Error('Dépôt GitHub invalide.');
