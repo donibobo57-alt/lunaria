@@ -52,3 +52,23 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:10px}
 @media(min-width:700px){body{padding-top:26px}section{padding:26px}.brand img{width:54px;height:54px}}
 @media(max-width:420px){body{padding:12px 12px 105px}.brand h1{font-size:20px}.brand p{font-size:11px}section{padding:17px;border-radius:20px}nav button{font-size:11px;padding:9px 3px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+
+/* Amis et conversations privées */
+.friend-row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid rgba(220,205,255,.1);flex-wrap:wrap}
+.friend-row:last-child{border-bottom:0}
+.friend-info{display:flex;flex:1;min-width:110px;flex-direction:column;gap:4px}
+.friend-info small,.chat-head small,.message small{color:var(--muted,#b9afc9);font-size:.82rem}
+.avatar.small{width:42px;height:42px;min-width:42px}
+.friend-add{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+.friend-add label{flex:1;min-width:180px}
+.chat-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.chat-head h2{margin:0}
+.chat-head small{width:100%;margin-left:4px}
+.private-chat{display:flex;flex-direction:column;gap:12px;min-height:220px;max-height:52vh;overflow:auto}
+.message{align-self:flex-start;max-width:min(85%,520px);padding:12px 15px;border:1px solid rgba(220,205,255,.16);border-radius:16px 16px 16px 5px;background:rgba(255,255,255,.055);overflow-wrap:anywhere}
+.message p{margin:0 0 6px;white-space:pre-wrap}
+.message.mine{align-self:flex-end;border-color:rgba(184,145,255,.35);background:rgba(139,92,246,.18);border-radius:16px 16px 5px 16px}
+.chat-compose{display:flex;align-items:end;gap:12px}
+.chat-compose textarea{flex:1;min-width:0;resize:vertical}
+@media(max-width:520px){.chat-compose{flex-direction:column;align-items:stretch}.friend-row button{font-size:.85rem;padding:9px 11px}}
