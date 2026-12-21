@@ -89,6 +89,12 @@ function checkProfileImage(value, label) {
   if (/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(value)) return value;
   fail(label + ' : utilise une image JPG, PNG ou WebP.');
 }
+function escapeEmail(value) {
+  return String(value || '').replace(/[&<>"']/g, character => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  })[character]);
+}
+
 function emailCodeHash(email, code) {
   const secret = process.env.EMAIL_CODE_SECRET || process.env.SECRET;
   if (!secret) fail('La sécurité email doit être configurée sur le serveur.');
@@ -135,7 +141,20 @@ route('post', '/register/start', async req => {
   try { sent=await fetch('https://api.resend.com/emails',{
     method:'POST',
     headers:{Authorization:'Bearer '+process.env.RESEND_API_KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({from:process.env.EMAIL_FROM,to:[email],subject:'Ton code de vérification Lunaria',text:'Ton code Lunaria : '+code+'\nIl expire dans 10 minutes. Ne le partage avec personne.'}),
+    body:JSON.stringify({
+      from:process.env.EMAIL_FROM,
+      to:[email],
+      subject:'Ton code de vérification Lunaria',
+      text:'Bonjour '+name+',\\n\\nVous avez reçu un code de vérification pour créer votre compte Lunaria.\\n\\n'+code+'\\n\\nTon pseudo : '+name+' (@'+handle+')\\nEst-ce bien toi ? Si tu n’es pas à l’origine de cette demande, ignore cet email.\\n\\nCe code expire dans 10 minutes. Ne le partage avec personne.',
+      html:`<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:32px 12px;background:#f4f0fa;font-family:Arial,Helvetica,sans-serif;color:#292333">
+        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #e8e0f0;border-radius:22px;overflow:hidden">
+          <tr><td style="padding:24px 26px 8px"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td><img src="https://lunaria-xbs9.onrender.com/icon.jpg" width="42" height="42" alt="Lunaria" style="display:block;border-radius:12px"></td><td style="padding-left:12px;font-size:19px;font-weight:700;color:#342943">Lunaria</td></tr></table></td></tr>
+          <tr><td style="padding:22px 26px 8px"><h1 style="margin:0 0 12px;font-size:25px;line-height:1.25">Bonjour ${escapeEmail(name)} !</h1><p style="margin:0;font-size:15px;line-height:1.6;color:#62596c">Vous avez reçu un code de vérification pour créer votre compte Lunaria.</p></td></tr>
+          <tr><td align="center" style="padding:28px 22px 24px"><div style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#80758d;margin-bottom:12px">Ton code de vérification</div><div style="display:inline-block;padding:17px 24px;border:1px solid #e4d8f0;border-radius:16px;background:#faf7fd;color:#39294c;font-size:38px;font-weight:700;letter-spacing:9px;font-family:Arial,Helvetica,sans-serif">${code}</div><p style="margin:14px 0 0;font-size:13px;color:#786e82">Tu peux sélectionner le code pour le copier.</p></td></tr>
+          <tr><td style="padding:0 26px 24px"><div style="height:1px;background:#eee8f3"></div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:18px"><tr><td align="left"><div style="font-size:11px;color:#897f92;margin-bottom:4px">TON PROFIL</div><strong style="font-size:14px;color:#392f46">${escapeEmail(name)}</strong><div style="font-size:12px;color:#81768b">@${escapeEmail(handle)}</div></td><td align="right" style="font-size:13px;color:#6b5b7d;font-weight:600">Est-ce bien toi ?</td></tr></table></td></tr>
+          <tr><td style="padding:16px 26px;background:#faf8fc;font-size:12px;line-height:1.6;color:#81768b">Ce code expire dans 10 minutes. Ne le partage avec personne. Si tu n’as pas demandé ce code, ignore cet email.</td></tr>
+        </table></body></html>`
+    }),
     signal:AbortSignal.timeout(12000)
   }); } catch { fail('Le service email ne répond pas. Réessaie dans quelques instants.'); }
   if(!sent.ok) fail('Impossible d’envoyer le code email. Vérifie la configuration du service email.');
