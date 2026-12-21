@@ -56,3 +56,13 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:10px}
 @media(max-width:520px){.chat-compose{flex-direction:column;align-items:stretch}.friend-row button{font-size:.85rem;padding:9px 11px}}
 @media(max-width:420px){body{padding:12px 12px 105px}.brand h1{font-size:20px}.brand p{font-size:11px}section{padding:17px;border-radius:20px}nav button{font-size:10px;padding:9px 2px}.brand-mark{width:52px;height:52px;flex-basis:52px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+.bot-slot-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.status{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;font-size:12px;font-weight:900;border:1px solid var(--line);background:rgba(255,255,255,.045)}
+.status:before{content:"";width:7px;height:7px;border-radius:50%;background:#a69ab8}
+.status.online:before{background:#83e0c1;box-shadow:0 0 10px #83e0c177}
+.status.online{color:#baf4df}.status.offline{color:#d1c5df}
+.bot-profile{display:flex;align-items:center;gap:13px;margin:12px 0}.bot-profile h3{margin:0}.bot-profile p{margin:4px 0}
+.bot-profile .avatar.small{margin:0;border-width:2px}
+.bot-slot{background:linear-gradient(145deg,rgba(56,39,86,.74),rgba(27,20,45,.8))}
+[hidden]{display:none!important}
