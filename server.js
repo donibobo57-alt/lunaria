@@ -262,6 +262,17 @@ route('post', '/notifications/read-all', (req, user) => {
     .run(Date.now(), user.id);
 });
 
+// COMMUNAUTÉ DES CRÉATEURS ET NOTES
+route('get', '/creators', (req,user) => db.prepare("SELECT u.id,u.name,u.handle,u.bio,u.avatar,u.banner,COUNT(DISTINCT s.id) AS scriptCount,ROUND(COALESCE((SELECT AVG(rating) FROM creator_ratings WHERE creator_id=u.id),0),1) AS profileRating,(SELECT COUNT(*) FROM creator_ratings WHERE creator_id=u.id) AS profileRatingCount FROM users u JOIN scripts s ON s.author_id=u.id WHERE s.visibility='community' AND s.approved=1 GROUP BY u.id ORDER BY profileRating DESC,scriptCount DESC,u.name COLLATE NOCASE").all());
+route('get', '/creators/:id', (req,user) => {
+ const id=Number(req.params.id); if(!Number.isSafeInteger(id)||id<1) fail('Créateur introuvable');
+ const creator=db.prepare("SELECT u.id,u.name,u.handle,u.bio,u.avatar,u.banner,ROUND(COALESCE(AVG(r.rating),0),1) AS profileRating,COUNT(r.id) AS profileRatingCount,(SELECT rating FROM creator_ratings WHERE creator_id=u.id AND rater_id=?) AS myProfileRating FROM users u LEFT JOIN creator_ratings r ON r.creator_id=u.id WHERE u.id=? GROUP BY u.id").get(user.id,id);
+ if(!creator) fail('Créateur introuvable');
+ const scripts=db.prepare("SELECT s.id,s.title,s.description,s.type,s.content,ROUND(COALESCE(AVG(r.rating),0),1) AS rating,COUNT(r.id) AS ratingCount,(SELECT rating FROM script_ratings WHERE script_id=s.id AND rater_id=?) AS myRating FROM scripts s LEFT JOIN script_ratings r ON r.script_id=s.id WHERE s.author_id=? AND s.visibility='community' AND s.approved=1 GROUP BY s.id ORDER BY s.id DESC").all(user.id,id).map(s=>({...s,content:JSON.parse(s.content)}));
+ if(!scripts.length) fail('Ce profil ne possède aucun script public'); return {creator,scripts};
+});
+route('post', '/creators/:id/rating', (req,user) => { const creatorId=Number(req.params.id), rating=Number((req.body||{}).rating); if(!Number.isSafeInteger(creatorId)||!Number.isInteger(rating)||rating<1||rating>5) fail('Note invalide : choisis de 1 à 5 étoiles.'); if(creatorId===user.id) fail('Tu ne peux pas noter ton propre profil.'); if(!db.prepare("SELECT 1 FROM scripts WHERE author_id=? AND visibility='community' AND approved=1").get(creatorId)) fail('Profil de créateur introuvable.'); db.prepare('INSERT INTO creator_ratings(creator_id,rater_id,rating,created_at) VALUES(?,?,?,?) ON CONFLICT(creator_id,rater_id) DO UPDATE SET rating=excluded.rating,created_at=excluded.created_at').run(creatorId,user.id,rating,Date.now()); });
+route('post', '/scripts/:id/rating', (req,user) => { const scriptId=Number(req.params.id), rating=Number((req.body||{}).rating); if(!Number.isSafeInteger(scriptId)||!Number.isInteger(rating)||rating<1||rating>5) fail('Note invalide : choisis de 1 à 5 étoiles.'); const script=db.prepare("SELECT author_id FROM scripts WHERE id=? AND visibility='community' AND approved=1").get(scriptId); if(!script) fail('Script public introuvable.'); if(script.author_id===user.id) fail('Tu ne peux pas noter ton propre script.'); db.prepare('INSERT INTO script_ratings(script_id,rater_id,rating,created_at) VALUES(?,?,?,?) ON CONFLICT(script_id,rater_id) DO UPDATE SET rating=excluded.rating,created_at=excluded.created_at').run(scriptId,user.id,rating,Date.now()); });
 // PROFIL
 route('get', '/me', (req, user) => {
   const {
@@ -337,7 +348,7 @@ route('put', '/password', (req, user) => {
 
 // OWNER : sauvegardes complètes et réglages globaux de Lunaria.
 const BACKUP_DIR = process.env.BACKUP_DIR || path.join(__dirname, 'backups');
-const BACKUP_TABLES = ['users','email_verifications','scripts','bot_slots','bot_installs','installs','sessions','friendships','private_messages','settings','notifications'];
+const BACKUP_TABLES = ['users','email_verifications','scripts','bot_slots','bot_installs','installs','sessions','friendships','private_messages','settings','notifications','creator_ratings','script_ratings'];
 const SUPABASE_URL = 'https://zzobvavbaflmwxwdyfnz.supabase.co';
 const SUPABASE_BACKUP_BUCKET = 'lunaria-private-backups';
 const SUPABASE_KEY = process.env.SUPABASE_SECRET_KEY || '';
@@ -410,9 +421,9 @@ function listBackups() {
   return fs.readdirSync(BACKUP_DIR).filter(name=>/^lunaria-full-\d{8}T\d{6}Z\.json$/.test(name)).map(name=>{const file=path.join(BACKUP_DIR,name),stat=fs.statSync(file);return {name,createdAt:stat.mtime.toISOString(),size:stat.size};}).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
 }
 function restoreSnapshot(snapshot) {
-  if(snapshot.format!=='lunaria-full-v1'||!snapshot.tables||BACKUP_TABLES.some(t=>t!=='email_verifications'&&!Array.isArray(snapshot.tables[t]))) fail('Sauvegarde invalide.');
-  snapshot.tables.email_verifications ||= [];
-  const order=['users','email_verifications','scripts','bot_slots','bot_installs','installs','sessions','friendships','private_messages','settings','notifications'];
+  if(snapshot.format!=='lunaria-full-v1'||!snapshot.tables||BACKUP_TABLES.some(t=>!['email_verifications','creator_ratings','script_ratings'].includes(t)&&!Array.isArray(snapshot.tables[t]))) fail('Sauvegarde invalide.');
+  snapshot.tables.email_verifications ||= []; snapshot.tables.creator_ratings ||= []; snapshot.tables.script_ratings ||= [];
+  const order=['users','email_verifications','scripts','bot_slots','bot_installs','installs','sessions','friendships','private_messages','settings','notifications','creator_ratings','script_ratings'];
   db.pragma('foreign_keys = OFF');
   try { db.transaction(()=>{for(const table of [...order].reverse()) db.prepare('DELETE FROM "'+table+'"').run();
     for(const table of order){const columns=db.prepare('PRAGMA table_info("'+table+'")').all().map(c=>c.name);
