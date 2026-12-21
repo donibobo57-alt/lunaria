@@ -6,6 +6,7 @@ const { db } = require('./db');
 if (!process.env.SECRET) throw new Error('Définis SECRET sur le serveur');
 const key = crypto.scryptSync(process.env.SECRET, 'lunaria', 32);
 const bots = new Map();
+const connectedAt = new Map();
 const botKey = (userId, slot) => userId + ':' + slot;
 function encrypt(text) {
   const iv = crypto.randomBytes(12);
@@ -34,9 +35,9 @@ function clean(s) {
       reply: String(c?.reply || '').slice(0, 1500)
     })).filter(c => c.name && c.reply),
     antiLink: !!s.antiLink, antiSpam: !!s.antiSpam,
-    welcomeChannelId: /^\\d{17,20}$/.test(String(s.welcomeChannelId||'')) ? String(s.welcomeChannelId) : '',
+    welcomeChannelId: /^\d{17,20}$/.test(String(s.welcomeChannelId||'')) ? String(s.welcomeChannelId) : '',
     welcomeMessage: String(s.welcomeMessage||'').slice(0,1000),
-    farewellChannelId: /^\\d{17,20}$/.test(String(s.farewellChannelId||'')) ? String(s.farewellChannelId) : '',
+    farewellChannelId: /^\d{17,20}$/.test(String(s.farewellChannelId||'')) ? String(s.farewellChannelId) : '',
     farewellMessage: String(s.farewellMessage||'').slice(0,1000),
     badWords: list(s.badWords).slice(0, 100).map(w => String(w).toLowerCase().slice(0, 60)).filter(Boolean)
   };
@@ -45,18 +46,31 @@ function stop(userId, slot) {
   const key = botKey(userId, slot);
   bots.get(key)?.destroy();
   bots.delete(key);
+  connectedAt.delete(key);
+  db.prepare('UPDATE bot_slots SET connected_at=NULL WHERE user_id=? AND slot=?').run(userId,slot);
 }
 async function start(userId, slot, encrypted) {
   stop(userId, slot);
   const client = new Client({ intents: [I.Guilds, I.GuildMembers, I.GuildMessages, I.MessageContent], allowedMentions: { parse: [] } });
   const recent = new Map();
+  const markConnected = () => {
+    const startedAt=Date.now();
+    connectedAt.set(botKey(userId,slot),startedAt);
+    db.prepare('UPDATE bot_slots SET connected_at=? WHERE user_id=? AND slot=?').run(startedAt,userId,slot);
+  };
+  client.once('ready', markConnected);
+  client.on('shardReady', markConnected);
+  client.on('shardDisconnect', () => {
+    connectedAt.delete(botKey(userId,slot));
+    db.prepare('UPDATE bot_slots SET connected_at=NULL WHERE user_id=? AND slot=?').run(userId,slot);
+  });
   async function sendMemberNotice(member, kind) {
     if (!member.guild) return;
     const rows=db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id
       WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot);
     for (const row of rows) {
       let cfg; try { cfg=clean(JSON.parse(row.content)); } catch { continue; }
-      const channelId=kind==='welcome'?cfg.welcomeChannelId:cfg.farewellChannelId;
+    welcomeChannelId: /^\d{17,20}$/.test(String(s.welcomeChannelId||'')) ? String(s.welcomeChannelId) : '',
       const template=kind==='welcome'?cfg.welcomeMessage:cfg.farewellMessage;
       if(!channelId || !template) continue;
       const channel=await member.guild.channels.fetch(channelId).catch(()=>null);
@@ -87,9 +101,10 @@ async function start(userId, slot, encrypted) {
 }
 function getProfile(userId, slot) {
   const client = bots.get(botKey(userId, slot));
-  if (!client?.user) return { slot, online: false };
-  return { slot, online: true, id: client.user.id, tag: client.user.tag,
-    avatar: client.user.displayAvatarURL(), servers: client.guilds.cache.size };
+  if (!client?.isReady()) return { slot, online: false, uptimeMs: 0, connectedSince: null };
+  const startedAt=connectedAt.get(botKey(userId,slot)) || Date.now();
+  return { slot, online: true, uptimeMs: Math.max(0,Date.now()-startedAt), connectedSince: startedAt,
+    id: client.user.id, tag: client.user.tag, avatar: client.user.displayAvatarURL(), servers: client.guilds.cache.size };
 }
 const defaultScripts = [
   ['Bienvenue & aide','10 commandes utiles : aide, présentation, règles et liens de la communauté.','bot',{commands:[['help','Voici les commandes disponibles : !help, !rules, !about, !ping, !server, !member, !invite, !support, !report, !thanks.'],['rules','Consulte les règles de ton serveur et respecte les autres membres.'],['about','Je suis un bot configuré avec Lunaria.'],['ping','Pong ! Le bot répond correctement.'],['server','Bienvenue sur ce serveur !'],['member','Bienvenue dans la communauté !'],['invite','Demande à un administrateur le lien d’invitation officiel.'],['support','Contacte un modérateur si tu as besoin d’aide.'],['report','Pour signaler un problème, contacte l’équipe de modération.'],['thanks','Avec plaisir !']].map(([name,reply])=>({name,reply}))}],
@@ -133,8 +148,8 @@ module.exports = (app, route) => {
     const encrypted = encrypt(raw);
     try { await start(user.id, slot, encrypted); }
     catch { throw new Error('Connexion refusée : vérifie le token du bot et les intents Discord nécessaires.'); }
-    db.prepare('INSERT INTO bot_slots(user_id,slot,token,created_at) VALUES(?,?,?,?) ON CONFLICT(user_id,slot) DO UPDATE SET token=excluded.token,created_at=excluded.created_at')
-      .run(user.id, slot, encrypted, Date.now());
+    db.prepare('INSERT INTO bot_slots(user_id,slot,token,created_at,connected_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,slot) DO UPDATE SET token=excluded.token,created_at=excluded.created_at,connected_at=excluded.connected_at')
+      .run(user.id, slot, encrypted, Date.now(), connectedAt.get(botKey(user.id,slot)) || null);
     if (slot === 1) db.prepare('UPDATE users SET token=NULL WHERE id=?').run(user.id);
     return getProfile(user.id, slot);
   });

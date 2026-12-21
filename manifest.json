@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "Lunaria",
+  "short_name": "Lunaria",
+  "description": "Ton espace bots et scripts Discord.",
+  "lang": "fr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#130d24",
+  "theme_color": "#130d24",
+  "icons": [
+    {
+      "src": "/assets/lunaria_icon.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}

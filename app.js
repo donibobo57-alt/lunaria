@@ -2,6 +2,9 @@ let session = localStorage.getItem('lunaria') || '';
 let me;
 let page = 'Profil';
 let notificationTimer = null;
+let botUptimeTimer = null;
+let deferredInstallPrompt = null;
+let appServiceWorker = null;
 const $ = id => document.getElementById(id);
 const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
@@ -76,6 +79,7 @@ async function markAllNotificationsRead() {
 
 async function show(next) {
   page = next;
+  if(next!=='Bots' && botUptimeTimer){clearInterval(botUptimeTimer);botUptimeTimer=null;}
   me = await api('/me');
   $('credit').textContent = me.credit;
   // Le logo officiel reste réservé à l'identité de l'application ; le fond est indépendant.
@@ -159,17 +163,32 @@ async function profile() {
     <section><h2>Mes scripts</h2><p>Crée un script dans Lunaria ou importe une configuration JSON depuis un dépôt GitHub public.</p><button onclick="show('Scripts')">Explorer les scripts</button></section>`;
   if (me.banner) $('banner').style.backgroundImage = `url("${me.banner}")`;
 }
+function formatBotUptime(ms) {
+  const total=Math.floor(Math.max(0,ms||0)/1000), days=Math.floor(total/86400), hours=Math.floor(total%86400/3600), minutes=Math.floor(total%3600/60), seconds=total%60;
+  return [days?days+' j':null,hours+' h',minutes+' min',seconds+' s'].filter(Boolean).join(' ');
+}
+async function refreshBotUptimes() {
+  try {
+    const slots=await api('/bots');
+    for(const b of slots) {
+      const node=$('botUptime'+b.slot);
+      if(node) node.textContent=b.online?'Connecté depuis '+formatBotUptime(b.uptimeMs):'Bot hors ligne';
+    }
+  } catch {}
+}
 async function botsPage() {
+  if(botUptimeTimer) clearInterval(botUptimeTimer);
   const slots = await api('/bots');
-  $('view').innerHTML = `<section><h2>Mes bots Discord</h2><p>Trois emplacements indépendants. Connecte uniquement des applications bot Discord officielles que tu contrôles. Les jetons sont chiffrés sur le serveur et ne sont jamais réaffichés.</p></section>` +
+  $('view').innerHTML = `<section><h2>Mes bots Discord</h2><p>Trois emplacements indépendants. Connecte uniquement des applications bot Discord officielles que tu contrôles. Les jetons sont chiffrés sur le serveur et ne sont jamais réaffichés. La durée mesure la connexion actuelle du bot.</p></section>` +
   slots.map(b => `<section class="bot-slot">
     <div class="bot-slot-head"><span class="badge">Emplacement ${b.slot}</span><span class="status ${b.online?'online':'offline'}">${b.online?'Connecté':'Non connecté'}</span></div>
-    ${b.online ? `<div class="bot-profile"><img class="avatar small" src="${esc(b.avatar)}" alt=""><div><h3>${esc(b.tag)}</h3><p>ID : ${esc(b.id)} · Serveurs : ${b.servers}</p></div></div>
+    ${b.online ? `<div class="bot-profile"><img class="avatar small" src="${esc(b.avatar)}" alt=""><div><h3>${esc(b.tag)}</h3><p>ID : ${esc(b.id)} · Serveurs : ${b.servers}</p><p id="botUptime${b.slot}">Connecté depuis ${formatBotUptime(b.uptimeMs)}</p><small>Depuis : ${b.connectedSince?new Date(b.connectedSince).toLocaleString():'—'}</small></div></div>
       <button onclick="showBotScripts(${b.slot})">Choisir les scripts</button>
       <button class="ghost" onclick="removeBot(${b.slot})">Supprimer ce bot</button>`
       : `<h3>Ajouter un bot à cet emplacement</h3><label>Jeton du bot Discord<input id="botToken${b.slot}" type="password" autocomplete="off" placeholder="Jeton du bot (stocké chiffré)"></label>
       <button onclick="connectBot(${b.slot})">Connecter ce bot</button>`}
   </section>`).join('');
+  botUptimeTimer=setInterval(refreshBotUptimes,10000);
 }
 async function connectBot(slot) {
   const token=$('botToken'+slot)?.value.trim();
@@ -343,6 +362,40 @@ async function publish(type) {
   if(editingScriptId) await api('/scripts/'+editingScriptId,payload,'PUT');
   else await api('/scripts',payload);
   editingScriptId=null; await show(page); say(me.role==='member'?'Script envoyé aux admins':'Script enregistré');
+}
+
+
+async function installLunaria() {
+  if(deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt=null;
+    return;
+  }
+  say('Sur Android : ouvre le menu du navigateur puis choisis « Installer l’application » ou « Ajouter à l’écran d’accueil ».');
+}
+async function updateLunaria() {
+  if(!('serviceWorker' in navigator)) return say('Les mises à jour automatiques ne sont pas disponibles dans ce navigateur.');
+  try {
+    const reg=appServiceWorker || await navigator.serviceWorker.getRegistration('/');
+    if(!reg) return say('Le service de mise à jour n’est pas encore prêt. Recharge la page.');
+    await reg.update();
+    let worker=reg.waiting || reg.installing;
+    if(worker && worker.state==='installing') await new Promise(resolve=>worker.addEventListener('statechange',()=>{if(worker.state!=='installing') resolve();},{once:false}));
+    if(reg.waiting) {
+      reg.waiting.postMessage({type:'SKIP_WAITING'});
+      say('Mise à jour prête : rechargement de Lunaria…');
+    } else say('Lunaria est à jour. Les prochaines nouveautés seront chargées automatiquement.');
+  } catch { say('Impossible de vérifier la mise à jour pour le moment.'); }
+}
+window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();deferredInstallPrompt=event;});
+if('serviceWorker' in navigator) {
+  window.addEventListener('load',async()=>{
+    try {
+      appServiceWorker=await navigator.serviceWorker.register('/sw.js');
+      navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload());
+    } catch {}
+  });
 }
 
 if (session) { show('Profil'); refreshNotificationBadge(); notificationTimer = setInterval(refreshNotificationBadge, 30000); }
