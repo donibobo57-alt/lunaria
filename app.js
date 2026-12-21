@@ -286,7 +286,7 @@ async function toggleBotScript(slot,id,installed) {
 
 let githubRepoState = null;
 async function githubPage() {
-  $('view').innerHTML = `<section><h2>Dépôts GitHub</h2><p>Explore les dépôts publics et consulte leurs fichiers. Les dépôts privés nécessiteront une connexion GitHub sécurisée dans une prochaine étape.</p><label>URL ou nom du dépôt<input id="ghRepo" placeholder="ex. octocat/Hello-World"></label><button onclick="openGithubRepo()">Ouvrir le dépôt</button></section><div id="githubBrowser"></div>`;
+  $('view').innerHTML = `<section><h2>Dépôts GitHub</h2><p>Explore les dépôts publics et consulte leurs fichiers. Les dépôts privés nécessiteront une connexion GitHub sécurisée dans une prochaine étape.</p><label>URL ou nom du dépôt<input id="ghRepo" placeholder="ex. octocat/Hello-World"></label><button onclick="openGithubRepo()">Ouvrir le dépôt</button></section><div id="githubBrowser"></div><div class="github-import-panel"><label>Associer au bot<select id="githubTargetBot"><option value="1">Bot 1</option><option value="2">Bot 2</option><option value="3">Bot 3</option></select></label><button onclick="importGithubCommands()">Importer comme commandes slash</button><p>Importe uniquement les fichiers JavaScript/JSON contenant des commandes Lunaria déclaratives. Le code arbitraire du dépôt n’est jamais exécuté.</p></div>`;
 }
 async function openGithubRepo(path = '') {
   const input=$('ghRepo');
@@ -299,6 +299,13 @@ async function openGithubRepo(path = '') {
   githubRepoState={name:meta.name,owner,name,branch:meta.defaultBranch,path};
   const crumbs=path ? path.split('/') : [];
   $('githubBrowser').innerHTML=`<section><h3>${esc(meta.name)}</h3><p>${esc(meta.description)}<br>Branche : ${esc(meta.defaultBranch)} · ⭐ ${meta.stars}</p><a href="${esc(meta.htmlUrl)}" target="_blank" rel="noopener">Ouvrir sur GitHub</a><p><button class="ghost" onclick="openGithubRepo('')">Racine</button>${crumbs.map((part,i)=>'<button class="ghost" onclick="openGithubRepo(\''+esc(crumbs.slice(0,i+1).join('/'))+'\')">'+esc(part)+'</button>').join('')}</p>${listing.items.map(item=>{const safePath=encodeURIComponent(item.path).replace(/'/g,'%27');return `<div class="github-file-row"><span>${item.type==='dir'?'📁':'📄'} ${esc(item.name)}</span><button onclick="${item.type==='dir' ? "openGithubRepo(decodeURIComponent('"+safePath+"'))" : "readGithubFile(decodeURIComponent('"+safePath+"'))"}">${item.type==='dir'?'Ouvrir':'Lire'}</button></div>`;}).join('') || '<p>Dossier vide.</p>'}</section><section id="githubFilePreview"><p>Sélectionne un fichier pour le lire.</p></section>`;
+}
+async function importGithubCommands(){
+ if(!githubRepoState)return say('Ouvre d’abord un dépôt GitHub.');
+ const slot=Number($('githubTargetBot').value);
+ if(!confirm('Importer les commandes compatibles du dépôt '+githubRepoState.owner+'/'+githubRepoState.name+' vers le bot '+slot+' ?'))return;
+ if(!confirm('Confirmation finale : Lunaria va lire les fichiers du dépôt, convertir les commandes compatibles en commandes slash et les associer à ce bot. Continuer ?'))return;
+ try{const result=await api('/bots/'+slot+'/import-github',{owner:githubRepoState.owner,repo:githubRepoState.name,branch:githubRepoState.branch},'POST');say(result.commandCount+' commande(s) importée(s). '+result.filesSkipped+' fichier(s) ignoré(s).');await showCustomBotScripts(slot,'Import GitHub terminé. '+result.commandCount+' commande(s) slash prêtes.');}catch(e){say(e.message||'Import GitHub impossible.');}
 }
 async function readGithubFile(path) {
   if(!githubRepoState) return;
@@ -360,7 +367,7 @@ async function ownerConsole() {
   if(me?.role!=='owner') return say('Réservé à l’Owner.');
   try {
     const data=await api('/owner/console'); const b=data.branding||{}, p=data.protection||{};
-    $('view').innerHTML='<section class="settings-hero"><span class="badge">OWNER</span><h2>Centre de contrôle</h2><p>Personnalise Lunaria, surveille les protections et gère les sauvegardes sans manipuler de fichiers.</p></section>'+`<div class="owner-control-tabs"><button onclick="ownerPublications()">Publications</button><button onclick="ownerSystemControls()">Mode application</button><button onclick="ownerSystemControls()">Bots & tokens</button></div>` +
+    $('view').innerHTML='<section class="settings-hero"><span class="badge">OWNER</span><h2>Centre de contrôle</h2><p>Personnalise Lunaria, surveille les protections et gère les sauvegardes sans manipuler de fichiers.</p></section>'+`<div class="owner-control-tabs"><button onclick="ownerPublications()">Publications</button><button onclick="ownerSystemControls()">Mode application</button><button onclick="ownerBotControls()">Bots & tokens</button></div>` +
       '<section class="settings-section"><div class="settings-heading"><span class="settings-icon">✦</span><div><h2>Identité visuelle</h2><p>Fond et icône de l’application.</p></div></div>' +
       '<label>Nom de l’application<input id="ownerAppName" maxlength="32" value="'+esc(b.name||'Lunaria')+'"></label>' +
       '<label>Icône de l’application<input id="ownerIconFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewOwnerImage(\'ownerIconFile\',\'ownerIconPreview\')"></label><img id="ownerIconPreview" class="owner-image-preview" src="'+esc(b.icon||'/branding/icon')+'" alt="Aperçu de l’icône">' +
@@ -386,9 +393,14 @@ async function ownerPublications(){
 async function ownerSetPublication(id,approved){try{await api('/owner/publications/'+id,{approved},'PUT');await ownerPublications();say(approved?'Publication approuvée.':'Publication retirée.');}catch(e){say(e.message);}}
 async function ownerSystemControls(){
  if(me?.role!=='owner')return say('Réservé à l’Owner.');
- try{const d=await api('/owner/system-controls');$('view').innerHTML='<section><button class="ghost" onclick="ownerConsole()">← Centre Owner</button><h2>Mode de l’application</h2><p>Le compte Owner conserve l’accès pour rétablir les réglages.</p><label class="owner-toggle"><input id="ownerLockApp" type="checkbox" '+(d.lockApp?'checked':'')+'> Verrouiller les nouvelles publications communautaires</label><label class="owner-toggle"><input id="ownerLockTokens" type="checkbox" '+(d.lockTokens?'checked':'')+'> Bloquer l’ajout ou le remplacement de tokens</label><label class="owner-toggle"><input id="ownerLockBots" type="checkbox" '+(d.lockBots?'checked':'')+'> Désactiver les bots connectés et bloquer leur démarrage</label><button class="auth-primary" onclick="saveOwnerSystemControls()">Enregistrer les contrôles</button><p class="settings-note">Aucun token enregistré n’est supprimé. Le verrouillage des bots les déconnecte sans effacer leurs configurations.</p></section>';}catch(e){say(e.message);}
+ try{const d=await api('/owner/system-controls');$('view').innerHTML='<section><button class="ghost" onclick="ownerConsole()">← Centre Owner</button><h2>Mode de l’application</h2><p>Contrôle le mode de publication de Lunaria. Le compte Owner conserve l’accès pour rétablir le réglage.</p><label class="owner-toggle"><input id="ownerLockApp" type="checkbox" '+(d.lockApp?'checked':'')+'> Verrouiller les nouvelles publications communautaires</label><button class="auth-primary" onclick="saveOwnerSystemControls()">Enregistrer le mode</button></section>';}catch(e){say(e.message);}
 }
-async function saveOwnerSystemControls(){try{await api('/owner/system-controls',{lockApp:$('ownerLockApp').checked,lockTokens:$('ownerLockTokens').checked,lockBots:$('ownerLockBots').checked},'PUT');say('Contrôles Owner enregistrés.');await ownerSystemControls();}catch(e){say(e.message);}}
+async function ownerBotControls(){
+ if(me?.role!=='owner')return say('Réservé à l’Owner.');
+ try{const d=await api('/owner/system-controls');$('view').innerHTML='<section><button class="ghost" onclick="ownerConsole()">← Centre Owner</button><h2>Gestion des bots et tokens</h2><p>Contrôle les connexions sans supprimer les tokens déjà enregistrés.</p><label class="owner-toggle"><input id="ownerLockTokens" type="checkbox" '+(d.lockTokens?'checked':'')+'> Bloquer l’ajout ou le remplacement de tokens</label><label class="owner-toggle"><input id="ownerLockBots" type="checkbox" '+(d.lockBots?'checked':'')+'> Désactiver les bots connectés et bloquer leur démarrage</label><button class="auth-primary" onclick="saveOwnerBotControls()">Enregistrer les contrôles</button><p class="settings-note">Le verrouillage des bots les déconnecte sans effacer leurs configurations.</p></section>';}catch(e){say(e.message);}
+}
+async function saveOwnerSystemControls(){try{const current=await api('/owner/system-controls');await api('/owner/system-controls',{lockApp:$('ownerLockApp').checked,lockTokens:current.lockTokens,lockBots:current.lockBots},'PUT');say('Mode de publication enregistré.');await ownerSystemControls();}catch(e){say(e.message);}}
+async function saveOwnerBotControls(){try{const current=await api('/owner/system-controls');await api('/owner/system-controls',{lockApp:current.lockApp,lockTokens:$('ownerLockTokens').checked,lockBots:$('ownerLockBots').checked},'PUT');say('Contrôles des bots enregistrés.');await ownerBotControls();}catch(e){say(e.message);}}
 async function previewOwnerImage(inputId,previewId) { try { const data=await readProfileImage(inputId,previewId==='ownerBackgroundPreview'?1600:512,previewId==='ownerBackgroundPreview'?1000:512); if(data){$(previewId).src=data;$(previewId).hidden=false;} } catch(e){say(e.message);} }
 async function saveOwnerAppearance() {
   try { const current=await api('/owner/console'); const icon=await readProfileImage('ownerIconFile',512,512); const background=await readProfileImage('ownerBackgroundFile',1600,1000);
