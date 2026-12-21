@@ -49,7 +49,7 @@ async function start(userId, slot, encrypted) {
     recent.set(who, times);
     const protectedMember = m.member?.permissions.has('ManageMessages');
     const blocked = !protectedMember && scripts.some(s =>
-      (s.antiLink && /https?:\\/\\/|discord\\.gg\\//.test(text)) ||
+      (s.antiLink && /https?:\/\/|discord\.gg\//.test(text)) ||
       (s.antiSpam && times.length > 5) || s.badWords.some(w => text.includes(w)));
     if (blocked) { await m.delete().catch(() => {}); return; }
     const command = scripts.flatMap(s => s.commands).find(c => text === '!' + c.name);
