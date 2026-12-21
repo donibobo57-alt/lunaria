@@ -89,6 +89,11 @@ try { db.exec("ALTER TABLE scripts ADD COLUMN visibility TEXT NOT NULL DEFAULT '
   if (!String(error.message).includes('duplicate column')) throw error;
 }
 
+// Durée de connexion du bot : null quand il est hors ligne.
+try { db.exec("ALTER TABLE bot_slots ADD COLUMN connected_at INTEGER"); } catch (error) {
+  if (!String(error.message).includes('duplicate column')) throw error;
+}
+
 // Migre l'ancien bot unique vers l'emplacement 1, sans perdre son token chiffré.
 db.prepare(`INSERT OR IGNORE INTO bot_slots (user_id, slot, token, created_at)
   SELECT id, 1, token, ? FROM users WHERE token IS NOT NULL`).run(Date.now());
