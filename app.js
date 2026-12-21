@@ -79,9 +79,10 @@ async function show(next) {
   me = await api('/me');
   $('credit').textContent = me.credit;
   // Le logo officiel reste réservé à l'identité de l'application ; le fond est indépendant.
-  $('nav').innerHTML = ['Profil', 'Bots', 'Amis', 'Scripts', 'Protection', 'Paramètres']
+  $('nav').innerHTML = ['Profil', 'Bots', 'Amis', 'GitHub', 'Scripts', 'Protection', 'Paramètres']
     .map(t => `<button class="${t === page ? 'active' : ''}" onclick="show('${t}')">${t}</button>`).join('');
   if (page === 'Profil') await profile();
+  else if (page === 'GitHub') await githubPage();
   else if (page === 'Bots') await botsPage();
   else if (page === 'Amis') await friends();
   else if (page === 'Paramètres') settings();
@@ -194,6 +195,30 @@ async function toggleBotScript(slot,id,installed) {
   await api('/bots/'+slot+'/scripts/'+id,null,installed?'DELETE':'POST');
   say(installed?'Script retiré':'Script associé au bot');
   await showBotScripts(slot);
+}
+
+let githubRepoState = null;
+async function githubPage() {
+  $('view').innerHTML = `<section><h2>Dépôts GitHub</h2><p>Explore les dépôts publics et consulte leurs fichiers. Les dépôts privés nécessiteront une connexion GitHub sécurisée dans une prochaine étape.</p><label>URL ou nom du dépôt<input id="ghRepo" placeholder="ex. octocat/Hello-World"></label><button onclick="openGithubRepo()">Ouvrir le dépôt</button></section><div id="githubBrowser"></div>`;
+}
+async function openGithubRepo(path = '') {
+  const input=$('ghRepo');
+  const raw=input ? input.value.trim() : (githubRepoState ? githubRepoState.name : '');
+  const match=raw.match(/(?:github\.com\/)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i);
+  if(!match) return say('Entre un dépôt au format propriétaire/nom');
+  const owner=match[1], name=match[2].replace(/\.git$/i,'');
+  const meta=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name));
+  const listing=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/files?ref='+encodeURIComponent(meta.defaultBranch)+'&path='+encodeURIComponent(path));
+  githubRepoState={name:meta.name,owner,name,branch:meta.defaultBranch,path};
+  const crumbs=path ? path.split('/') : [];
+  $('githubBrowser').innerHTML=`<section><h3>${esc(meta.name)}</h3><p>${esc(meta.description)}<br>Branche : ${esc(meta.defaultBranch)} · ⭐ ${meta.stars}</p><a href="${esc(meta.htmlUrl)}" target="_blank" rel="noopener">Ouvrir sur GitHub</a><p><button class="ghost" onclick="openGithubRepo('')">Racine</button>${crumbs.map((part,i)=>'<button class="ghost" onclick="openGithubRepo(\''+esc(crumbs.slice(0,i+1).join('/'))+'\')">'+esc(part)+'</button>').join('')}</p>${listing.items.map(item=>{const safePath=encodeURIComponent(item.path).replace(/'/g,'%27');return `<div class="github-file-row"><span>${item.type==='dir'?'📁':'📄'} ${esc(item.name)}</span><button onclick="${item.type==='dir' ? "openGithubRepo(decodeURIComponent('"+safePath+"'))" : "readGithubFile(decodeURIComponent('"+safePath+"'))"}">${item.type==='dir'?'Ouvrir':'Lire'}</button></div>`;}).join('') || '<p>Dossier vide.</p>'}</section><section id="githubFilePreview"><p>Sélectionne un fichier pour le lire.</p></section>`;
+}
+async function readGithubFile(path) {
+  if(!githubRepoState) return;
+  const {owner,name,branch}=githubRepoState;
+  const file=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/read?ref='+encodeURIComponent(branch)+'&path='+encodeURIComponent(path));
+  const target=$('githubFilePreview');
+  if(target) target.innerHTML='<h3>'+esc(file.path)+'</h3><pre>'+esc(file.content)+'</pre><p>Lecture seule : le code importé n’est jamais exécuté par Lunaria.</p>';
 }
 
 function field(id, label, value, type = 'text') {
