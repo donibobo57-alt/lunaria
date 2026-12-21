@@ -353,6 +353,7 @@ function createFullBackup(reason='manual') {
     const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z'); const name='lunaria-full-'+stamp+'.json';
     fs.writeFileSync(path.join(BACKUP_DIR,name),JSON.stringify(snapshot),{mode:0o600,flag:'wx'});
     const files=listBackups(); for(const old of files.slice(12)) fs.unlinkSync(path.join(BACKUP_DIR,old.name));
+    lastAutomaticBackup=Date.now();
     return {ok:true,name,createdAt:snapshot.createdAt,size:fs.statSync(path.join(BACKUP_DIR,name)).size};
   } finally { backupRunning=false; }
 }
@@ -380,7 +381,7 @@ route('put','/owner/console',(req,user)=>{ownerOnly(user);const b=req.body||{},b
 });
 route('post','/owner/backups',(req,user)=>{ownerOnly(user);return createFullBackup('manual');});
 route('post','/owner/backups/restore-latest',(req,user)=>{ownerOnly(user);return {ok:true,...restoreLatestBackup(),relogin:true};});
-let lastAutomaticBackup=0;
+let lastAutomaticBackup=(()=>{const latest=listBackups()[0];return latest?Date.parse(latest.createdAt):0;})();
 setInterval(()=>{try{const interval=(Number(readSetting('backup_interval_hours','6'))||6)*3600000;if(Date.now()-lastAutomaticBackup>=interval){const r=createFullBackup('automatic');if(r.ok)lastAutomaticBackup=Date.now();}}catch(e){console.error('[Lunaria] Sauvegarde auto échouée:',e.message);}},60000).unref?.();
 setTimeout(()=>{try{if(!listBackups().length){const r=createFullBackup('automatic');if(r.ok)lastAutomaticBackup=Date.now();}}catch(e){console.error('[Lunaria] Première sauvegarde impossible:',e.message);}},30000).unref?.();
 // MODIFIER LE CRÉDIT
