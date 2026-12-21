@@ -44,6 +44,13 @@ function clean(s) {
     badWords: list(s.badWords).slice(0, 100).map(w => String(w).toLowerCase().slice(0, 60)).filter(Boolean)
   };
 }
+function scriptCharacterLimit(user) { return user?.role === 'owner' ? 15000 : 10000; }
+function validateScriptSize(config, user) {
+  const size=Array.from(JSON.stringify(config)).length;
+  const limit=scriptCharacterLimit(user);
+  if(size>limit) throw new Error('Script trop volumineux : '+size+' caractères. Limite : '+limit+' caractères.');
+  return config;
+}
 function stop(userId, slot) {
   const key = botKey(userId, slot);
   bots.get(key)?.destroy();
@@ -259,7 +266,7 @@ module.exports = (app, route) => {
   route('post', '/scripts', (req,user) => {
     const {title,description,type,content}=req.body||{};
     if(!title||!description) throw new Error('Titre et description obligatoires');
-    const config=clean(content);
+    const config=validateScriptSize(clean(content),user);
     const visibility=req.body.visibility==='private'?'private':'community';
     db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,?,?)')
       .run(user.id,String(title).slice(0,60),String(description).slice(0,300),type==='protect'?'protect':'bot',JSON.stringify(config),visibility==='private'||user.role!=='member'?1:0,visibility);
@@ -269,7 +276,7 @@ module.exports = (app, route) => {
     const current=db.prepare('SELECT * FROM scripts WHERE id=? AND author_id=?').get(id,user.id);
     if(!current) throw new Error('Script introuvable ou accès refusé');
     if(!body.title || !body.description) throw new Error('Titre et description obligatoires');
-    const config=clean(body.content);
+    const config=validateScriptSize(clean(body.content),user);
     const visibility=body.visibility==='private'?'private':'community';
     db.prepare('UPDATE scripts SET title=?,description=?,content=?,visibility=?,approved=? WHERE id=? AND author_id=?')
       .run(String(body.title).trim().slice(0,60),String(body.description).trim().slice(0,300),JSON.stringify(config),visibility,visibility==='private'||user.role!=='member'?1:0,id,user.id);
@@ -291,9 +298,11 @@ module.exports = (app, route) => {
     const response=await fetch(apiUrl,{headers:{Accept:'application/vnd.github+json','User-Agent':'Lunaria-App'}});
     if(!response.ok) throw new Error(response.status===404?'Fichier introuvable ou dépôt privé':'Impossible de lire ce dépôt GitHub');
     const file=await response.json();
-    if(file.type!=='file' || !file.content || file.size>30000) throw new Error('Le fichier doit être un petit fichier JSON');
+    const limit=scriptCharacterLimit(user);
+    if(file.type!=='file' || !file.content || file.size>limit*4) throw new Error('Le fichier doit être un fichier JSON de '+limit+' caractères maximum.');
     const decoded=Buffer.from(file.content.replace(/\\s/g,''),'base64').toString('utf8');
-    let config; try { config=clean(JSON.parse(decoded)); } catch { throw new Error('Le fichier doit contenir une configuration JSON Lunaria valide'); }
+    if(Array.from(decoded).length>limit) throw new Error('Script trop volumineux : limite de '+limit+' caractères.');
+    let config; try { config=validateScriptSize(clean(JSON.parse(decoded)),user); } catch(error) { if(error.message.includes('volumineux')||error.message.includes('Limite')) throw error; throw new Error('Le fichier doit contenir une configuration JSON Lunaria valide'); }
     if(!title||!description) throw new Error('Titre et description obligatoires');
     const visibility=req.body.visibility==='private'?'private':'community';
     db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,?,?)')
