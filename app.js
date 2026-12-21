@@ -193,7 +193,7 @@ function settings() {
     ${field('member', 'Pseudo d’un membre', '')}
     <button class="ok" onclick="setRole(true)">Nommer admin</button>
     <button class="ghost" onclick="setRole(false)">Retirer admin</button></section>` : '') +
-  `<section><button class="ghost" onclick="forget()">Supprimer mon token</button>
+  `<section><button class="ghost" onclick="show('Bots')">Gérer mes trois bots</button>
     <button class="ghost" onclick="logout()">Se déconnecter</button></section>`;
 }
 
