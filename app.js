@@ -6,8 +6,6 @@ let botUptimeTimer = null;
 let deferredInstallPrompt = null;
 let appServiceWorker = null;
 let appBrandingCache = null;
-let chatRefreshTimer = null;
-let activeChat = null;
 const $ = id => document.getElementById(id);
 const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
@@ -139,13 +137,13 @@ async function refreshNotificationBadge() {
 }
 async function showNotifications() {
   const data = await api('/notifications');
-  $('view').innerHTML = `<section><div class="bot-slot-head"><h2>Notifications</h2><button class="ghost" onclick="markAllNotificationsRead()">Tout marquer comme lu</button></div><p>Demandes d’amis et nouveaux messages reçus sur Lunaria.</p></section>` +
-    (data.notifications.map(n => `<section class="notification-row ${n.readAt ? 'is-read' : 'is-unread'}"><div class="bot-slot-head"><strong>${esc(n.title)}</strong><small>${new Date(n.createdAt).toLocaleString()}</small></div><p>${esc(n.body)}</p><button onclick="openNotification(${n.id}, '${esc(n.link)}')">${n.link === 'Amis' ? 'Ouvrir les amis' : 'Ouvrir'}</button></section>`).join('') || '<section>Aucune notification pour le moment.</section>');
+  $('view').innerHTML = `<section><div class="bot-slot-head"><h2>Notifications</h2><button class="ghost" onclick="markAllNotificationsRead()">Tout marquer comme lu</button></div><p>Activité de ton compte et alertes Lunaria.</p></section>` +
+    (data.notifications.map(n => `<section class="notification-row ${n.readAt ? 'is-read' : 'is-unread'}"><div class="bot-slot-head"><strong>${esc(n.title)}</strong><small>${new Date(n.createdAt).toLocaleString()}</small></div><p>${esc(n.body)}</p>${n.readAt ? '' : `<button onclick="openNotification(${n.id})">Marquer comme lu</button>`}</section>`).join('') || '<section>Aucune notification pour le moment.</section>');
 }
-async function openNotification(id, link) {
+async function openNotification(id) {
   await api('/notifications/read', { id });
   await refreshNotificationBadge();
-  if (link === 'Amis') await show('Amis'); else await showNotifications();
+  await showNotifications();
 }
 async function markAllNotificationsRead() {
   await api('/notifications/read-all', {});
@@ -154,101 +152,19 @@ async function markAllNotificationsRead() {
 }
 
 async function show(next) {
-  if(chatRefreshTimer){clearInterval(chatRefreshTimer);chatRefreshTimer=null;}
-  activeChat=null;
   page = next;
   if(next!=='Bots' && botUptimeTimer){clearInterval(botUptimeTimer);botUptimeTimer=null;}
   me = await api('/me');
   $('credit').textContent = me.credit;
   try { if(!appBrandingCache) appBrandingCache=await api('/branding'); const brand=appBrandingCache; document.title=brand.name||'Lunaria'; const brandTitle=document.querySelector('.brand h1'); if(brandTitle)brandTitle.textContent=brand.name||'Lunaria'; const logo=document.querySelector('.brand-mark img'); if(logo)logo.src=brand.icon+'?v=1'; if(brand.background)$('wallpaper').style.backgroundImage='url("'+brand.background+'")'; } catch {}
   // Le logo officiel reste réservé à l'identité de l'application ; le fond est indépendant.
-  $('nav').innerHTML = ['Profil', 'Bots', 'Amis', 'GitHub', 'Scripts', 'Protection', 'Paramètres']
+  $('nav').innerHTML = ['Profil', 'Bots', 'GitHub', 'Scripts', 'Protection', 'Paramètres']
     .map(t => `<button type="button" class="${t === page ? 'active' : ''}" aria-current="${t === page ? 'page' : 'false'}" onclick="show('${t}')">${t}</button>`).join('');
   if (page === 'Profil') await profile();
   else if (page === 'GitHub') await githubPage();
   else if (page === 'Bots') await botsPage();
-  else if (page === 'Amis') await friends();
   else if (page === 'Paramètres') settings();
   else await shop(page === 'Protection' ? 'protect' : 'bot');
-}
-
-async function friends() {
-  const data = await api('/friends');
-  $('view').innerHTML = `
-    <section><h2>Ajouter un ami</h2>
-      <p>Recherche une personne avec son pseudo Lunaria pour lui envoyer une demande.</p>
-      <div class="friend-add">${field('friendName', 'Pseudo', '')}
-      <button onclick="addFriend()">Envoyer la demande</button></div>
-    </section>
-    <section><h2>Mes amis · ${data.friends.length}</h2>
-      ${data.friends.map(p => `<article class="friend-row">
-        <img class="avatar small" src="${esc(p.avatar || 'assets/lunaria_icon.jpg')}" alt="">
-        <div class="friend-info"><strong>${esc(p.name)}</strong><small>${esc(p.bio || 'Membre de Lunaria')}</small></div>
-        <button onclick="openChat(${p.id}, '${esc(p.name)}')">Message privé</button>
-        <button class="ghost" onclick="removeFriend(${p.friendshipId})" aria-label="Retirer cet ami">×</button>
-      </article>`).join('') || '<p>Tu n’as pas encore d’amis. Envoie une demande pour commencer !</p>'}
-    </section>
-    <section><h2>Demandes reçues · ${data.incoming.length}</h2>
-      ${data.incoming.map(p => `<article class="friend-row">
-        <img class="avatar small" src="${esc(p.avatar || 'icon.jpg')}" alt="">
-        <strong>${esc(p.name)}</strong>
-        <button onclick="acceptFriend(${p.requestId})">Accepter</button>
-        <button class="ghost" onclick="removeFriend(${p.requestId})">Refuser</button>
-      </article>`).join('') || '<p>Aucune demande en attente.</p>'}
-    </section>
-    <section><h2>Demandes envoyées · ${data.outgoing.length}</h2>
-      ${data.outgoing.map(p => `<p>${esc(p.name)} · En attente</p>`).join('') || '<p>Aucune demande envoyée.</p>'}
-    </section>`;
-}
-async function addFriend() {
-  await api('/friends/request', { name: $('friendName').value.trim() });
-  say('Demande envoyée');
-  await friends();
-}
-async function acceptFriend(id) {
-  await api(`/friends/${id}/accept`, {}, 'POST');
-  say('Demande acceptée');
-  await friends();
-}
-async function removeFriend(id) {
-  await api(`/friends/${id}`, null, 'DELETE');
-  say('Demande ou amitié supprimée');
-  await friends();
-}
-async function openChat(id, name) {
-  if(chatRefreshTimer){clearInterval(chatRefreshTimer);chatRefreshTimer=null;}
-  activeChat={id,name};
-  const data = await api(`/messages/${id}`);
-  $('view').innerHTML = `
-    <section class="chat-head"><button class="ghost" onclick="show('Amis')">← Amis</button><h2>${esc(name)}</h2><small>Conversation privée entre amis · actualisation automatique</small></section>
-    <section class="private-chat" id="chatMessages">
-      ${data.messages.map(m => `<div class="message ${m.senderId === me.id ? 'mine' : ''}" data-message-id="${m.id}"><p>${esc(m.body)}</p><small>${new Date(m.createdAt).toLocaleString()}</small></div>`).join('') || '<p>Début de votre conversation.</p>'}
-    </section>
-    <section class="chat-compose"><textarea id="messageBody" rows="2" maxlength="2000" placeholder="Écris un message privé…" onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();sendMessage(${id}, '${esc(name)}')}"></textarea>
-      <div class="chat-actions"><small>Ctrl + Entrée pour envoyer</small><button onclick="sendMessage(${id}, '${esc(name)}')">Envoyer</button></div></section>`;
-  const box=$('chatMessages'); if(box) box.scrollTop=box.scrollHeight;
-  chatRefreshTimer=setInterval(()=>refreshChatMessages(id),6000);
-}
-async function refreshChatMessages(id) {
-  if(!activeChat || activeChat.id!==id || page!=='Amis' && !document.getElementById('chatMessages')) return;
-  try {
-    const data=await api(`/messages/${id}`);
-    const box=$('chatMessages'); if(!box) return;
-    const latest=Number(box.lastElementChild?.dataset?.messageId||0);
-    const newest=data.messages.length?data.messages[data.messages.length-1].id:0;
-    if(newest<=latest) return;
-    const nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<90;
-    const draft=$('messageBody')?.value||'';
-    box.innerHTML=data.messages.map(m=>`<div class="message ${m.senderId===me.id?'mine':''}" data-message-id="${m.id}"><p>${esc(m.body)}</p><small>${new Date(m.createdAt).toLocaleString()}</small></div>`).join('');
-    if(nearBottom) box.scrollTop=box.scrollHeight;
-    if($('messageBody')) $('messageBody').value=draft;
-  } catch {}
-}
-async function sendMessage(id, name) {
-  const body = $('messageBody').value.trim();
-  if (!body) return;
-  await api(`/messages/${id}`, { body });
-  await openChat(id, name);
 }
 
 async function profile() {
@@ -362,7 +278,7 @@ function settings() {
     </section>
     <section class="settings-section">
       <div class="settings-heading"><span class="settings-icon">↻</span><div><h2>Application et sauvegardes</h2><p>Mises à jour et protection de tes informations.</p></div></div>
-      <div class="settings-action"><div><strong>Notifications</strong><small>Demandes d’amis et messages reçus.</small></div><button class="ghost notification-button" type="button" onclick="showNotifications()">Ouvrir <span id="notificationCount" hidden></span></button></div>
+      <div class="settings-action"><div><strong>Notifications</strong><small>Alertes et activité de ton compte.</small></div><button class="ghost notification-button" type="button" onclick="showNotifications()">Ouvrir <span id="notificationCount" hidden></span></button></div>
       <div class="settings-action"><div><strong>Installer Lunaria</strong><small>Ajouter Lunaria à ton écran d’accueil.</small></div><button class="ghost" type="button" onclick="installLunaria()">Installer</button></div>
       <div class="settings-action"><div><strong>Mises à jour</strong><small>Charger la dernière version du site et de l’application.</small></div><button class="ghost" type="button" onclick="updateLunaria()">Vérifier</button></div>
 
