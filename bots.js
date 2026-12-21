@@ -146,8 +146,8 @@ module.exports = (app, route) => {
     const encrypted = encrypt(raw);
     try { await start(user.id, slot, encrypted); }
     catch { throw new Error('Connexion refusée : vérifie le token du bot et les intents Discord nécessaires.'); }
-    db.prepare('INSERT INTO bot_slots(user_id,slot,token,created_at) VALUES(?,?,?,?) ON CONFLICT(user_id,slot) DO UPDATE SET token=excluded.token,created_at=excluded.created_at')
-      .run(user.id, slot, encrypted, Date.now());
+    db.prepare('INSERT INTO bot_slots(user_id,slot,token,created_at,connected_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,slot) DO UPDATE SET token=excluded.token,created_at=excluded.created_at,connected_at=excluded.connected_at')
+      .run(user.id, slot, encrypted, Date.now(), connectedAt.get(botKey(user.id,slot)) || null);
     if (slot === 1) db.prepare('UPDATE users SET token=NULL WHERE id=?').run(user.id);
     return getProfile(user.id, slot);
   });
