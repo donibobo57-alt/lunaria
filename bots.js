@@ -359,7 +359,7 @@ function registerRoutes(app, route) {
     if(file.type!=='file' || !file.content || file.size>limit*4) throw new Error('Le fichier doit être un fichier JSON de '+limit+' caractères maximum.');
     const decoded=Buffer.from(file.content.replace(/\s/g,''),'base64').toString('utf8');
     if(Array.from(decoded).length>limit) throw new Error('Script trop volumineux : limite de '+limit+' caractères.');
-    let config; try { config=validateScriptSize(clean(JSON.parse(decoded)),user); } catch(error) { if(error.message.includes('volumineux')||error.message.includes('Limite')) throw error; throw new Error('Le fichier doit contenir une configuration JSON Lunaria valide'); }
+    let config; try { config=validateScriptSize(clean(JSON.parse(decoded)),user,visibility); } catch(error) { if(error.message.includes('volumineux')||error.message.includes('Limite')) throw error; throw new Error('Le fichier doit contenir une configuration JSON Lunaria valide'); }
     if(!title||!description) throw new Error('Titre et description obligatoires');
     db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,?,?)')
       .run(user.id,String(title).slice(0,60),String(description).slice(0,300),type==='protect'?'protect':'bot',JSON.stringify(config),visibility==='private'||user.role!=='member'?1:0,visibility);
