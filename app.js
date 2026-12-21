@@ -393,7 +393,7 @@ async function ownerPublications(){
 async function ownerSetPublication(id,approved){try{await api('/owner/publications/'+id,{approved},'PUT');await ownerPublications();say(approved?'Publication approuvée.':'Publication retirée.');}catch(e){say(e.message);}}
 async function ownerSystemControls(){
  if(me?.role!=='owner')return say('Réservé à l’Owner.');
- try{const d=await api('/owner/system-controls');$('view').innerHTML='<section><button class="ghost" onclick="ownerConsole()">← Centre Owner</button><h2>Mode de l’application</h2><p>Contrôle le mode de publication de Lunaria. Le compte Owner conserve l’accès pour rétablir le réglage.</p><label class="owner-toggle"><input id="ownerLockApp" type="checkbox" '+(d.lockApp?'checked':'')+'> Verrouiller les nouvelles publications communautaires</label><button class="auth-primary" onclick="saveOwnerSystemControls()">Enregistrer le mode</button></section>';}catch(e){say(e.message);}
+ try{const d=await api('/owner/system-controls');$('view').innerHTML='<section><button class="ghost" onclick="ownerConsole()">← Centre Owner</button><h2>Mode de l’application</h2><p>Active le mode maintenance global. Les comptes classiques sont temporairement bloqués ; le compte Owner conserve l’accès pour rétablir le service.</p><label class="owner-toggle"><input id="ownerLockApp" type="checkbox" '+(d.lockApp?'checked':'')+'> Activer le mode maintenance (seul l’Owner peut accéder à Lunaria)</label><button class="auth-primary" onclick="saveOwnerSystemControls()">Enregistrer le mode</button></section>';}catch(e){say(e.message);}
 }
 async function ownerBotControls(){
  if(me?.role!=='owner')return say('Réservé à l’Owner.');
