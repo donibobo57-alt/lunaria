@@ -51,7 +51,8 @@ async function show(next) {
   page = next;
   me = await api('/me');
   $('credit').textContent = me.credit;
-  $('wallpaper').style.backgroundImage = me.background ? `url("${me.background}")` : '';
+  // Le fond global reste toujours l'image officielle du logo Lunaria.
+  $('wallpaper').style.backgroundImage = "url('assets/lunaria_icon.jpg')";
   $('nav').innerHTML = ['Profil', 'Bots', 'Amis', 'Scripts', 'Protection', 'Paramètres']
     .map(t => `<button class="${t === page ? 'active' : ''}" onclick="show('${t}')">${t}</button>`).join('');
   if (page === 'Profil') await profile();
@@ -71,7 +72,7 @@ async function friends() {
     </section>
     <section><h2>Mes amis · ${data.friends.length}</h2>
       ${data.friends.map(p => `<article class="friend-row">
-        <img class="avatar small" src="${esc(p.avatar || 'icon.jpg')}" alt="">
+        <img class="avatar small" src="${esc(p.avatar || 'assets/lunaria_icon.jpg')}" alt="">
         <div class="friend-info"><strong>${esc(p.name)}</strong><small>${esc(p.bio || 'Membre de Lunaria')}</small></div>
         <button onclick="openChat(${p.id}, '${esc(p.name)}')">Message privé</button>
         <button class="ghost" onclick="removeFriend(${p.friendshipId})" aria-label="Retirer cet ami">×</button>
@@ -181,7 +182,7 @@ function settings() {
     ${field('banner', 'Bannière (lien https)', me.banner)}
     ${field('color1', 'Couleur 1', me.color1, 'color')}
     ${field('color2', 'Couleur 2', me.color2, 'color')}
-    ${field('background', 'Fond d’écran (lien https)', me.background)}
+    
     <button onclick="saveProfile()">Enregistrer</button></section>
   <section><h2>Mot de passe</h2>
     <label>Mot de passe actuel</label><div class="password-wrap"><input id="current" type="password"><button class="password-toggle" type="button" onclick="togglePassword('current', this)" aria-label="Afficher le mot de passe">◉</button></div>
@@ -199,7 +200,7 @@ function settings() {
 
 async function saveProfile() {
   const body = {};
-  for (const k of ['name', 'bio', 'avatar', 'banner', 'color1', 'color2', 'background']) body[k] = $(k).value.trim();
+  for (const k of ['name', 'bio', 'avatar', 'banner', 'color1', 'color2']) body[k] = $(k).value.trim();
   await api('/profile', body, 'PUT');
   await show('Paramètres');
   say('Profil enregistré');
