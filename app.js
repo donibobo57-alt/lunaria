@@ -159,6 +159,7 @@ async function show(next) {
   if(next!=='Bots' && botUptimeTimer){clearInterval(botUptimeTimer);botUptimeTimer=null;}
   me = await api('/me');
   $('credit').textContent = me.credit;
+  try { const brand=await api('/branding'); document.title=brand.name||'Lunaria'; const logo=document.querySelector('.brand-mark img'); if(logo)logo.src=brand.icon+'?v=1'; if(brand.background)$('wallpaper').style.backgroundImage='url("'+brand.background+'")'; } catch {}
   // Le logo officiel reste réservé à l'identité de l'application ; le fond est indépendant.
   $('nav').innerHTML = ['Profil', 'Bots', 'Amis', 'GitHub', 'Scripts', 'Protection', 'Paramètres']
     .map(t => `<button type="button" class="${t === page ? 'active' : ''}" aria-current="${t === page ? 'page' : 'false'}" onclick="show('${t}')">${t}</button>`).join('');
@@ -399,11 +400,11 @@ async function ownerConsole() {
       '<label>Icône de l’application<input id="ownerIconFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewOwnerImage(\'ownerIconFile\',\'ownerIconPreview\')"></label><img id="ownerIconPreview" class="owner-image-preview" src="'+esc(b.icon||'/branding/icon')+'" alt="Aperçu de l’icône">' +
       '<label>Fond de l’application<input id="ownerBackgroundFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewOwnerImage(\'ownerBackgroundFile\',\'ownerBackgroundPreview\')"></label><img id="ownerBackgroundPreview" class="owner-background-preview" '+(b.background?'src="'+esc(b.background)+'"':'hidden')+' alt="Aperçu du fond">' +
       '<button class="auth-primary" onclick="saveOwnerAppearance()">Enregistrer l’apparence</button></section>' +
-      '<section class="settings-section"><div class="settings-heading"><span class="settings-icon">🛡</span><div><h2>Protection</h2><p>Préparer la détection anti-raid.</p></div></div>' +
+      '<section class="settings-section"><div class="settings-heading"><span class="settings-icon">🛡</span><div><h2>Protection</h2><p>Détecter les arrivées massives et les comptes bots.</p></div></div>' +
       '<label class="owner-toggle"><input id="ownerAntiRaid" type="checkbox" '+(p.antiRaid?'checked':'')+'> Détection des arrivées massives</label>' +
       '<label class="owner-toggle"><input id="ownerAntiBot" type="checkbox" '+(p.antiBot?'checked':'')+'> Alerte lors de l’arrivée de comptes bots</label>' +
       '<label>Seuil d’arrivées<input id="ownerRaidLimit" type="number" min="3" max="30" value="'+(p.joinLimit||8)+'"></label><label>Fenêtre de détection (secondes)<input id="ownerRaidWindow" type="number" min="5" max="120" value="'+(p.windowSeconds||20)+'"></label>' +
-      '<p class="settings-note">Les seuils sont enregistrés. La réponse automatique anti-raid (quarantaine ou verrouillage) n’est pas encore activée.</p><button onclick="saveOwnerProtection()">Enregistrer la protection</button></section>' +
+      '<p class="settings-note">Lunaria envoie une alerte dans le salon système lorsqu’un pic d’arrivées est détecté. Les comptes bots déclenchent une alerte et ne reçoivent pas le message de bienvenue. Aucun membre n’est expulsé automatiquement.</p><button onclick="saveOwnerProtection()">Enregistrer la protection</button></section>' +
       '<section class="settings-section"><div class="settings-heading"><span class="settings-icon">↻</span><div><h2>Sauvegardes automatiques</h2><p>Comptes et données Lunaria.</p></div></div>' +
       '<p>Les sauvegardes incluent profils, comptes, amis, messages, scripts, réglages et jetons de bots chiffrés. Les mots de passe restent hachés.</p>' +
       '<label>Fréquence<select id="ownerBackupInterval"><option value="1" '+(data.intervalHours===1?'selected':'')+'>Toutes les heures</option><option value="6" '+((data.intervalHours||6)===6?'selected':'')+'>Toutes les 6 heures</option><option value="12" '+(data.intervalHours===12?'selected':'')+'>Toutes les 12 heures</option><option value="24" '+(data.intervalHours===24?'selected':'')+'>Toutes les 24 heures</option></select></label>' +
