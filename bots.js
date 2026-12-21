@@ -87,12 +87,11 @@ const defaultScripts = [
   ['Base de sécurité','Base de modération à activer et ajuster selon les règles du serveur.','protect',{antiLink:true,antiSpam:true,badWords:['terme_a_configurer']}]
 ];
 function seedDefaultScripts() {
-  const count=db.prepare('SELECT COUNT(*) AS n FROM scripts').get().n;
-  if(count) return;
   const owner=db.prepare("SELECT id FROM users WHERE role='owner'").get();
   if(!owner) return;
-  const insert=db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved) VALUES(?,?,?,?,?,1)');
-  const tx=db.transaction(()=>defaultScripts.forEach(([title,description,type,content])=>insert.run(owner.id,title,description,type,JSON.stringify(clean(content)))));
+  const exists=db.prepare('SELECT 1 FROM scripts WHERE author_id=? AND title=?');
+  const insert=db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,1,\'community\')');
+  const tx=db.transaction(()=>defaultScripts.forEach(([title,description,type,content])=>{if(!exists.get(owner.id,title))insert.run(owner.id,title,description,type,JSON.stringify(clean(content)));}));
   tx();
 }
 
