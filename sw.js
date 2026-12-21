@@ -44,17 +44,15 @@ self.addEventListener('fetch', event => {
     return;
   }
   event.respondWith((async () => {
-    const cached = await caches.match(request);
-    if (cached) return cached;
     try {
-      const response = await fetch(request);
-      if (response.ok) {
+      const response = await fetch(request, { cache: 'no-store' });
+      if (response.ok && response.type === 'basic') {
         const cache = await caches.open(CACHE_NAME);
-        cache.put(request, response.clone());
+        await cache.put(request, response.clone());
       }
       return response;
     } catch {
-      return Response.error();
+      return (await caches.match(request)) || Response.error();
     }
   })());
 });
