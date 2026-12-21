@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#130d24">
   <meta name="description" content="Lunaria — ton espace bots et scripts Discord.">
   <title>Lunaria</title>
-  <link rel="icon" href="assets/lunaria_icon.jpg">
+  <link rel="icon" href="assets/lunaria_icon.jpg">\n  <link rel="manifest" href="/manifest.json">
   <link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -20,7 +20,7 @@
     <div class="top-actions">
       <button class="icon-button notification-button" type="button" aria-label="Notifications" title="Notifications" onclick="showNotifications()">♢<span id="notificationCount" hidden></span></button>
       <button class="icon-button" type="button" aria-label="Paramètres" title="Paramètres" onclick="show('Paramètres')">⚙</button>
-      <button class="profile-shortcut" type="button" aria-label="Mon profil" title="Mon profil" onclick="show('Profil')">✦</button>
+      <button class="icon-button" type="button" aria-label="Installer Lunaria" title="Installer Lunaria" onclick="installLunaria()">↓</button>\n      <button class="icon-button" type="button" aria-label="Mettre à jour" title="Mettre à jour Lunaria" onclick="updateLunaria()">↻</button>\n      <button class="profile-shortcut" type="button" aria-label="Mon profil" title="Mon profil" onclick="show('Profil')">✦</button>
     </div>
   </header>
   <main id="view" aria-live="polite"></main>
