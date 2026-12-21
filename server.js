@@ -145,7 +145,7 @@ route('post', '/register/start', async req => {
       from:process.env.EMAIL_FROM,
       to:[email],
       subject:'Ton code de vérification Lunaria',
-      text:'Bonjour '+name+',\\n\\nVous avez reçu un code de vérification pour créer votre compte Lunaria.\\n\\n'+code+'\\n\\nTon pseudo : '+name+' (@'+handle+')\\nEst-ce bien toi ? Si tu n’es pas à l’origine de cette demande, ignore cet email.\\n\\nCe code expire dans 10 minutes. Ne le partage avec personne.',
+      text:'Bonjour '+name+',\n\nVous avez reçu un code de vérification pour créer votre compte Lunaria.\n\n'+code+'\n\nTon pseudo : '+name+' (@'+handle+')\nEst-ce bien toi ? Si tu n’es pas à l’origine de cette demande, ignore cet email.\n\nCe code expire dans 10 minutes. Ne le partage avec personne.',
       html:`<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:32px 12px;background:#f4f0fa;font-family:Arial,Helvetica,sans-serif;color:#292333">
         <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #e8e0f0;border-radius:22px;overflow:hidden">
           <tr><td style="padding:24px 26px 8px"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td><img src="https://lunaria-xbs9.onrender.com/icon.jpg" width="42" height="42" alt="Lunaria" style="display:block;border-radius:12px"></td><td style="padding-left:12px;font-size:19px;font-weight:700;color:#342943">Lunaria</td></tr></table></td></tr>
@@ -157,7 +157,14 @@ route('post', '/register/start', async req => {
     }),
     signal:AbortSignal.timeout(12000)
   }); } catch { fail('Le service email ne répond pas. Réessaie dans quelques instants.'); }
-  if(!sent.ok) fail('Impossible d’envoyer le code email. Vérifie la configuration du service email.');
+  if(!sent.ok) {
+    let detail='';
+    try { const result=await sent.json(); detail=String(result.message||result.error||''); } catch {}
+    console.error('Resend email error:',sent.status,detail.slice(0,300));
+    if(sent.status===401||sent.status===403) fail('La clé Resend est invalide ou ne possède pas le droit d’envoyer des emails. Vérifie RESEND_API_KEY dans Render.');
+    if(sent.status===422) fail('Resend refuse l’expéditeur ou le destinataire. Vérifie que EMAIL_FROM utilise un domaine vérifié dans Resend.');
+    fail('Resend a refusé l’envoi (HTTP '+sent.status+'). Vérifie le domaine expéditeur et les paramètres Resend.');
+  }
   db.prepare('INSERT INTO email_verifications(email,code_hash,expires_at,sent_at,attempts) VALUES(?,?,?,?,0) ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash,expires_at=excluded.expires_at,sent_at=excluded.sent_at,attempts=0')
     .run(email,emailCodeHash(email,code),Date.now()+10*60*1000,Date.now());
   return {ok:true,email};
