@@ -457,7 +457,7 @@ async function installLunaria() {
   }
   say('Sur Android : ouvre le menu du navigateur puis choisis « Installer l’application » ou « Ajouter à l’écran d’accueil ».');
 }
-async async function updateLunaria() {
+async function updateLunaria() {
   if(!('serviceWorker' in navigator)) return say('Les mises à jour automatiques ne sont pas disponibles dans ce navigateur.');
   try {
     const reg=appServiceWorker || await navigator.serviceWorker.getRegistration('/');
