@@ -396,7 +396,7 @@ async function shop(type) {
   </section>`).join('')||'<section>Aucun script pour le moment.</section>')+
   `<section><h2 id="scriptFormTitle">Créer un script</h2><p>Éditeur structuré : les commandes restent des réponses textuelles, le code importé n’est jamais exécuté.</p>
     ${field('title','Titre','')}${field('desc','Description','')}${field('category','Catégorie',type==='protect'?'Sécurité':'Communauté')}${field('scriptIcon','Icône (emoji)','✨')}
-    <label>Commandes JSON (100 maximum)<textarea id="code" rows="12">${esc(JSON.stringify(example,null,2))}</textarea></label>
+    <label>Commandes JSON (100 maximum)<textarea id="code" rows="12" placeholder=""></textarea></label>
     <p>Chaque commande utilise name, description, question et reply. Exemple : !salut.</p>
     <label>Publication<select id="visibility"><option value="private">Privé · visible uniquement par moi</option><option value="community">Proposer à la communauté</option></select></label>
     <button id="scriptSaveButton" onclick="publish('${type}')">Créer le script</button><button class="ghost" onclick="resetScriptEditor('${type}')">Nouveau</button>
@@ -420,7 +420,7 @@ let editingScriptId=null;
 function resetScriptEditor(type) {
   editingScriptId=null;
   $('title').value=''; $('desc').value=''; $('category').value=type==='protect'?'Sécurité':'Communauté'; $('scriptIcon').value='✨';
-  $('code').value=JSON.stringify(type==='protect'?{category:'Sécurité',icon:'🛡️',antiLink:true,antiSpam:true,badWords:[],commands:[]}:{category:'Communauté',icon:'✨',commands:[],antiLink:false,antiSpam:false,badWords:[]},null,2);
+  $('code').value='';
   $('scriptFormTitle').textContent='Créer un script'; $('scriptSaveButton').textContent='Créer le script';
 }
 async function editScript(id) {
