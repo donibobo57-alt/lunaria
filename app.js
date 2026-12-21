@@ -8,6 +8,14 @@ function say(text) {
   $('msg').textContent = text;
   setTimeout(() => ($('msg').textContent = ''), 4000);
 }
+function togglePassword(id, button) {
+  const input = $(id);
+  if (!input) return;
+  const visible = input.type === 'password';
+  input.type = visible ? 'text' : 'password';
+  button.textContent = visible ? '◎' : '◉';
+  button.setAttribute('aria-label', visible ? 'Masquer le mot de passe' : 'Afficher le mot de passe');
+}
 function remember(value) {
   session = value;
   localStorage.setItem('lunaria', value);
@@ -29,7 +37,7 @@ function auth() {
   $('nav').innerHTML = '';
   $('view').innerHTML = `<section><h2>Ton compte</h2>
     <label>Pseudo<input id="n" autocomplete="username"></label>
-    <label>Mot de passe<input id="p" type="password" autocomplete="current-password"></label>
+    <label>Mot de passe</label><div class="password-wrap"><input id="p" type="password" autocomplete="current-password"><button class="password-toggle" type="button" aria-label="Afficher le mot de passe" onclick="togglePassword('p', this)">◉</button></div>
     <button onclick="enter('login')">Se connecter</button>
     <button class="ghost" onclick="enter('register')">Créer un compte</button></section>`;
 }
@@ -87,8 +95,8 @@ function settings() {
     ${field('background', 'Fond d’écran (lien https)', me.background)}
     <button onclick="saveProfile()">Enregistrer</button></section>
   <section><h2>Mot de passe</h2>
-    ${field('current', 'Mot de passe actuel', '', 'password')}
-    ${field('next', 'Nouveau mot de passe', '', 'password')}
+    <label>Mot de passe actuel</label><div class="password-wrap"><input id="current" type="password"><button class="password-toggle" type="button" onclick="togglePassword('current', this)" aria-label="Afficher le mot de passe">◉</button></div>
+    <label>Nouveau mot de passe</label><div class="password-wrap"><input id="next" type="password"><button class="password-toggle" type="button" onclick="togglePassword('next', this)" aria-label="Afficher le mot de passe">◉</button></div>
     <button onclick="savePassword()">Changer le mot de passe</button></section>` +
   (me.role === 'owner' ? `<section><h2>Espace owner</h2>
     ${field('cred', 'Crédit affiché', me.credit)}
