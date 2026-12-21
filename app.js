@@ -159,7 +159,7 @@ async function show(next) {
   if(next!=='Bots' && botUptimeTimer){clearInterval(botUptimeTimer);botUptimeTimer=null;}
   me = await api('/me');
   $('credit').textContent = me.credit;
-  try { const brand=await api('/branding'); document.title=brand.name||'Lunaria'; const logo=document.querySelector('.brand-mark img'); if(logo)logo.src=brand.icon+'?v=1'; if(brand.background)$('wallpaper').style.backgroundImage='url("'+brand.background+'")'; } catch {}
+  try { const brand=await api('/branding'); document.title=brand.name||'Lunaria'; const brandTitle=document.querySelector('.brand h1'); if(brandTitle)brandTitle.textContent=brand.name||'Lunaria'; const logo=document.querySelector('.brand-mark img'); if(logo)logo.src=brand.icon+'?v=1'; if(brand.background)$('wallpaper').style.backgroundImage='url("'+brand.background+'")'; } catch {}
   // Le logo officiel reste réservé à l'identité de l'application ; le fond est indépendant.
   $('nav').innerHTML = ['Profil', 'Bots', 'Amis', 'GitHub', 'Scripts', 'Protection', 'Paramètres']
     .map(t => `<button type="button" class="${t === page ? 'active' : ''}" aria-current="${t === page ? 'page' : 'false'}" onclick="show('${t}')">${t}</button>`).join('');
@@ -364,12 +364,7 @@ function settings() {
       <div class="settings-action"><div><strong>Notifications</strong><small>Demandes d’amis et messages reçus.</small></div><button class="ghost notification-button" type="button" onclick="showNotifications()">Ouvrir <span id="notificationCount" hidden></span></button></div>
       <div class="settings-action"><div><strong>Installer Lunaria</strong><small>Ajouter Lunaria à ton écran d’accueil.</small></div><button class="ghost" type="button" onclick="installLunaria()">Installer</button></div>
       <div class="settings-action"><div><strong>Mises à jour</strong><small>Charger la dernière version du site et de l’application.</small></div><button class="ghost" type="button" onclick="updateLunaria()">Vérifier</button></div>
-      <div class="settings-backup">
-        <strong>Sauvegarde du profil</strong>
-        <p>Cette sauvegarde contient ton pseudo, ta bio, ta photo, ta bannière et tes couleurs. Elle ne contient pas les mots de passe, les sessions ni les jetons des bots. Les comptes et les données partagées restent stockés sur le serveur.</p>
-        <button class="auth-primary" type="button" onclick="downloadProfileBackup()">Télécharger ma sauvegarde</button>
-        <label>Restaurer une sauvegarde de profil<input type="file" accept="application/json,.json" onchange="restoreProfileBackup(this)"></label>
-      </div>
+
     </section>
     <section class="settings-section">
       <div class="settings-heading"><span class="settings-icon">⌑</span><div><h2>Sécurité du compte</h2><p>Garde ton compte protégé avec un mot de passe solide.</p></div></div>
