@@ -61,7 +61,7 @@ async function start(userId, slot, encrypted) {
       if(!channelId || !template) continue;
       const channel=await member.guild.channels.fetch(channelId).catch(()=>null);
       if(!channel?.isTextBased() || !channel.send) continue;
-      const message=template.replace(/\\{user\\}/g,member.user.username).replace(/\\{server\\}/g,member.guild.name);
+      const message=template.replace(/\{user\}/g,member.user.username).replace(/\{server\}/g,member.guild.name);
       await channel.send({content:message,allowedMentions:{parse:[]}}).catch(()=>{});
     }
   }
