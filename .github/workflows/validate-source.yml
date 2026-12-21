@@ -24,4 +24,14 @@ jobs:
         env:
           DB_PATH: /tmp/lunaria-ci.db
           OWNER_PASSWORD: Lunaria-CI-Only-Password-123!
-        run: node -e "const {db}=require('./db'); const tables=['users','scripts','bot_slots','bot_installs','sessions','friendships','private_messages']; for (const t of tables) { if (!db.prepare(\"SELECT 1 FROM sqlite_master WHERE type='table' AND name=?\").get(t)) throw new Error('Table absente: '+t); } console.log('Base SQLite initialisée'); db.close();"
+        run: |
+          node <<'NODE'
+          const { db } = require('./db');
+          const tables = ['users', 'scripts', 'bot_slots', 'bot_installs', 'sessions', 'friendships', 'private_messages'];
+          for (const table of tables) {
+            const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
+            if (!exists) throw new Error("Missing table: " + table);
+          }
+          console.log("SQLite database initialized");
+          db.close();
+          NODE
