@@ -29,6 +29,19 @@ CREATE TABLE IF NOT EXISTS scripts (
   content TEXT NOT NULL,
   approved INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS bot_slots (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  slot INTEGER NOT NULL CHECK (slot BETWEEN 1 AND 3),
+  token TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, slot)
+);
+CREATE TABLE IF NOT EXISTS bot_installs (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  slot INTEGER NOT NULL CHECK (slot BETWEEN 1 AND 3),
+  script_id INTEGER NOT NULL REFERENCES scripts(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, slot, script_id)
+);
 CREATE TABLE IF NOT EXISTS installs (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   script_id INTEGER NOT NULL REFERENCES scripts(id) ON DELETE CASCADE,
@@ -69,6 +82,10 @@ CREATE TABLE IF NOT EXISTS settings (
 
 const hashPassword = (password, salt) =>
   crypto.scryptSync(password, salt, 32).toString('hex');
+
+// Migre l'ancien bot unique vers l'emplacement 1, sans perdre son token chiffré.
+db.prepare(`INSERT OR IGNORE INTO bot_slots (user_id, slot, token, created_at)
+  SELECT id, 1, token, ? FROM users WHERE token IS NOT NULL`).run(Date.now());
 
 // Crée le compte owner au premier démarrage seulement
 if (!db.prepare("SELECT 1 FROM users WHERE role = 'owner'").get()) {
