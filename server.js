@@ -462,6 +462,17 @@ async function createFullBackup(reason='manual') {
     const snapshot={format:'lunaria-full-v2',createdAt:new Date().toISOString(),reason,tableNames,tableCounts:Object.fromEntries(tableNames.map(table=>[table,tables[table].length])),tables};
     const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z'); const name='lunaria-full-'+stamp+'.json.enc';
     fs.writeFileSync(path.join(BACKUP_DIR,name),encryptBackup(snapshot),{mode:0o600,flag:'wx'});
+    // Chiffre aussi les anciennes sauvegardes locales en clair avant de les conserver.
+    for(const legacy of listBackups().filter(item=>item.name.endsWith('.json'))) {
+      const legacyPath=path.join(BACKUP_DIR,legacy.name), encryptedPath=legacyPath+'.enc';
+      try {
+        const legacySnapshot=JSON.parse(fs.readFileSync(legacyPath,'utf8'));
+        fs.writeFileSync(encryptedPath,encryptBackup(legacySnapshot),{mode:0o600,flag:'wx'});
+        fs.unlinkSync(legacyPath);
+      } catch(error) {
+        console.error('[Lunaria] Migration d’une ancienne sauvegarde locale impossible:',legacy.name,error.message);
+      }
+    }
     const files=listBackups(); for(const old of files.slice(12)) fs.unlinkSync(path.join(BACKUP_DIR,old.name));
     let remote=false, remoteError='';
     try { await uploadRemoteBackup(name,snapshot); remote=true; }
