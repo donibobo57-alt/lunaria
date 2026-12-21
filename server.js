@@ -10,11 +10,13 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '6mb' }));
 
 const SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
 const sessionHash = token => crypto.createHash('sha256').update(token).digest('hex');
 const attempts = new Map();
+const registrationAttempts = new Map();
 
 function fail(message) {
   throw new Error(message);
@@ -111,6 +113,10 @@ function samePassword(password, user) {
 
 // INSCRIPTION AVEC VÉRIFICATION EMAIL (Resend).
 route('post', '/register/start', async req => {
+  const now=Date.now(), ip=req.ip || 'unknown';
+  const recent=(registrationAttempts.get(ip)||[]).filter(time=>now-time<60*60*1000);
+  if(recent.length>=8) fail('Trop de demandes depuis cette connexion. Réessaie plus tard.');
+  registrationAttempts.set(ip,[...recent,now]);
   const body=req.body||{};
   const email=String(body.email||'').trim().toLowerCase();
   const name=String(body.name||'').trim();
@@ -125,12 +131,13 @@ route('post', '/register/start', async req => {
   if(previous && Date.now()-previous.sent_at<60000) fail('Attends une minute avant de demander un nouveau code.');
   if(!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) fail('Envoi email non configuré : ajoute RESEND_API_KEY et EMAIL_FROM dans Render.');
   const code=String(crypto.randomInt(0,1000000)).padStart(6,'0');
-  const sent=await fetch('https://api.resend.com/emails',{
+  let sent;
+  try { sent=await fetch('https://api.resend.com/emails',{
     method:'POST',
     headers:{Authorization:'Bearer '+process.env.RESEND_API_KEY,'Content-Type':'application/json'},
     body:JSON.stringify({from:process.env.EMAIL_FROM,to:[email],subject:'Ton code de vérification Lunaria',text:'Ton code Lunaria : '+code+'\nIl expire dans 10 minutes. Ne le partage avec personne.'}),
     signal:AbortSignal.timeout(12000)
-  });
+  }); } catch { fail('Le service email ne répond pas. Réessaie dans quelques instants.'); }
   if(!sent.ok) fail('Impossible d’envoyer le code email. Vérifie la configuration du service email.');
   db.prepare('INSERT INTO email_verifications(email,code_hash,expires_at,sent_at,attempts) VALUES(?,?,?,?,0) ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash,expires_at=excluded.expires_at,sent_at=excluded.sent_at,attempts=0')
     .run(email,emailCodeHash(email,code),Date.now()+10*60*1000,Date.now());

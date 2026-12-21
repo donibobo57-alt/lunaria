@@ -26,14 +26,25 @@ function remember(value) {
 }
 
 async function api(path, body, method = body ? 'POST' : 'GET') {
-  const r = await fetch('/api' + path, {
-    method,
-    headers: { 'Content-Type': 'application/json', Authorization: session },
-    body: body && JSON.stringify(body)
-  });
-  const data = await r.json();
-  if (r.status === 401) { remember(''); auth(); }
-  if (!r.ok) { say(data.error); throw new Error(data.error); }
+  let response, data;
+  try {
+    response = await fetch('/api' + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: session },
+      body: body && JSON.stringify(body)
+    });
+    data = await response.json();
+  } catch {
+    const message = 'Lunaria ne parvient pas à joindre le serveur. Vérifie ta connexion puis réessaie.';
+    say(message);
+    throw new Error(message);
+  }
+  if (response.status === 401) { remember(''); auth(); }
+  if (!response.ok) {
+    const message = data && data.error ? data.error : 'Une erreur serveur est survenue.';
+    say(message);
+    throw new Error(message);
+  }
   return data;
 }
 
