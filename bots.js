@@ -53,11 +53,13 @@ async function start(userId, slot, encrypted) {
   stop(userId, slot);
   const client = new Client({ intents: [I.Guilds, I.GuildMembers, I.GuildMessages, I.MessageContent], allowedMentions: { parse: [] } });
   const recent = new Map();
-  client.once('ready', () => {
+  const markConnected = () => {
     const startedAt=Date.now();
     connectedAt.set(botKey(userId,slot),startedAt);
     db.prepare('UPDATE bot_slots SET connected_at=? WHERE user_id=? AND slot=?').run(startedAt,userId,slot);
-  });
+  };
+  client.once('ready', markConnected);
+  client.on('shardReady', markConnected);
   client.on('shardDisconnect', () => {
     connectedAt.delete(botKey(userId,slot));
     db.prepare('UPDATE bot_slots SET connected_at=NULL WHERE user_id=? AND slot=?').run(userId,slot);
