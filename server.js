@@ -355,6 +355,18 @@ route('put', '/profile', (req, user) => {
     .run(profile.name,String(profile.handle).toLowerCase(),String(profile.bio||'').slice(0,190),avatar,banner,profile.color1,profile.color2,profile.background||'',user.id);
 });
 
+// Export de profil : uniquement les champs personnels, jamais les mots de passe,
+// les sessions ou les jetons des bots.
+route('get', '/profile/export', (req, user) => {
+  const { name, handle, bio, avatar, banner, color1, color2, background } = user;
+  return {
+    format: 'lunaria-profile-v1',
+    exportedAt: new Date().toISOString(),
+    profile: { name, handle, bio, avatar, banner, color1, color2, background }
+  };
+});
+
+
 // CHANGER LE MOT DE PASSE
 route('put', '/password', (req, user) => {
   const body = req.body || {};
