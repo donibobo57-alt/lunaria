@@ -61,28 +61,38 @@ function auth() {
 }
 function showRegister() {
   registrationDraft=null;
-  $('view').innerHTML=`<section class="auth-card"><div class="auth-emblem">♡</div><h2>Créer ton compte</h2><p>Commence par tes identifiants. Tu pourras personnaliser ton profil avant de terminer.</p>
+  $('view').innerHTML=`<section class="auth-card"><div class="auth-emblem">♡</div><h2>Créer ton compte</h2><p>Crée ton compte directement, sans code envoyé par email.</p>
     <label>Email<input id="regEmail" type="email" autocomplete="email" placeholder="toi@exemple.fr"></label>
     <label>Pseudo<input id="regName" maxlength="20" placeholder="3 à 20 caractères"></label>
     <label>Identifiant public @<input id="regHandle" maxlength="32" placeholder="2 à 32 caractères"></label>
-    <label>Mot de passe</label><div class="password-wrap"><input id="regPassword" type="password" autocomplete="new-password"><button class="password-toggle" type="button" onclick="togglePassword('regPassword', this)">◉</button></div>
-    <button class="auth-primary" onclick="beginRegistration()">Recevoir mon code</button>
+    <label>Mot de passe</label><div class="password-wrap"><input id="regPassword" type="password" autocomplete="new-password" minlength="8" maxlength="200" oninput="validateRegistrationPassword()"><button class="password-toggle" type="button" onclick="togglePassword('regPassword', this)">◉</button></div>
+    <p id="passwordRules" class="password-rules">8 caractères minimum · 1 majuscule · 1 chiffre · 1 caractère spécial</p>
+    <h3>Personnalise ton profil</h3><p>La photo et la bannière sont facultatives.</p>
+    <label>Photo de profil<input id="regAvatar" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regAvatar','regAvatarPreview')"></label><img id="regAvatarPreview" class="upload-preview avatar-preview" alt="Aperçu de la photo" hidden>
+    <label>Bannière<input id="regBanner" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regBanner','regBannerPreview')"></label><img id="regBannerPreview" class="upload-preview banner-preview" alt="Aperçu de la bannière" hidden>
+    <label>Bio<textarea id="regBio" maxlength="190" placeholder="Quelques mots sur toi…"></textarea></label>
+    <button class="auth-primary" onclick="beginRegistration()">Créer mon compte</button>
     <button class="ghost" onclick="auth()">Retour à la connexion</button></section>`;
+}
+function validateRegistrationPassword() {
+  const value=$('regPassword')?.value||'';
+  const valid=value.length>=8 && /[A-Z]/.test(value) && /[0-9]/.test(value) && /[^A-Za-z0-9]/.test(value);
+  const hint=$('passwordRules');
+  if(hint) hint.textContent=valid?'Mot de passe conforme.':'8 caractères minimum · 1 majuscule · 1 chiffre · 1 caractère spécial';
+  return valid;
 }
 async function beginRegistration() {
   try {
-  const draft={email:$('regEmail').value.trim(),name:$('regName').value.trim(),handle:$('regHandle').value.trim(),password:$('regPassword').value};
-  await api('/register/start',draft);
-  registrationDraft=draft;
-  $('view').innerHTML=`<section class="auth-card"><div class="auth-emblem">✉</div><h2>Vérifie ton email</h2><p>Un code à 6 chiffres a été envoyé à <strong>${esc(draft.email)}</strong>. Il expire dans 10 minutes.</p>
-    <label>Code reçu<input id="regCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000"></label>
-    <h3>Personnalise ton profil</h3><p>Choisis une photo et une bannière si tu le souhaites. Tu peux aussi laisser ces champs vides.</p>
-    <label>Choisissez votre photo de profil<input id="regAvatar" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regAvatar','regAvatarPreview')"></label><img id="regAvatarPreview" class="upload-preview avatar-preview" alt="Aperçu de la photo" hidden>
-    <label>Choisissez votre bannière<input id="regBanner" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regBanner','regBannerPreview')"></label><img id="regBannerPreview" class="upload-preview banner-preview" alt="Aperçu de la bannière" hidden>
-    <label>Bio<textarea id="regBio" maxlength="190" placeholder="Quelques mots sur toi…"></textarea></label>
-    <button class="auth-primary" onclick="completeRegistration()">Vérifier et créer mon compte</button>
-    <button class="ghost" onclick="showRegister()">Recommencer</button></section>`;
-  } catch(error) { say(error.message || 'Impossible de commencer l’inscription.'); }
+    const password=$('regPassword').value;
+    if(!validateRegistrationPassword()) return say('Le mot de passe doit contenir 8 caractères minimum, une majuscule, un chiffre et un caractère spécial.');
+    const avatar=await readProfileImage('regAvatar',480,480);
+    const banner=await readProfileImage('regBanner',1280,480);
+    const payload={email:$('regEmail').value.trim(),name:$('regName').value.trim(),handle:$('regHandle').value.trim(),password,avatar,banner,bio:$('regBio').value.trim()};
+    const data=await api('/register',payload);
+    registrationDraft=null;
+    remember(data.session);
+    await show('Profil');
+  } catch(error) { say(error.message || 'Impossible de créer le compte.'); }
 }
 function readProfileImage(inputId, maxWidth, maxHeight) {
   const file=$(inputId)?.files?.[0];
