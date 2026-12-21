@@ -258,11 +258,11 @@ module.exports = (app, route) => {
     if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
     db.prepare('DELETE FROM bot_installs WHERE user_id=? AND slot=? AND script_id=?').run(user.id,slot,Number(req.params.id));
   });
-  route('get', '/scripts', (req,user) => db.prepare(`SELECT s.*,u.name AS author,
+  route('get', '/scripts', (req,user) => db.prepare(`SELECT s.*,u.id AS authorId,u.name AS author,ROUND(COALESCE((SELECT AVG(rating) FROM script_ratings WHERE script_id=s.id),0),1) AS rating,(SELECT COUNT(*) FROM script_ratings WHERE script_id=s.id) AS ratingCount,(SELECT rating FROM script_ratings WHERE script_id=s.id AND rater_id=?) AS myRating,
     EXISTS(SELECT 1 FROM installs i WHERE i.user_id=? AND i.script_id=s.id) AS installed
     FROM scripts s JOIN users u ON u.id=s.author_id
     WHERE (s.visibility='community' AND s.approved=1) OR s.author_id=? OR (?=1 AND s.visibility='community') ORDER BY s.id DESC`)
-    .all(user.id,user.id,user.role!=='member'?1:0).map(s=>({...s,content:JSON.parse(s.content)})));
+    .all(user.id,user.id,user.id,user.role!=='member'?1:0).map(s=>({...s,content:JSON.parse(s.content)})));
   route('post', '/scripts', (req,user) => {
     const {title,description,type,content}=req.body||{};
     if(!title||!description) throw new Error('Titre et description obligatoires');
