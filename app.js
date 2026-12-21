@@ -63,8 +63,8 @@ async function beginRegistration() {
   $('view').innerHTML=`<section class="auth-card"><div class="auth-emblem">✉</div><h2>Vérifie ton email</h2><p>Un code à 6 chiffres a été envoyé à <strong>${esc(draft.email)}</strong>. Il expire dans 10 minutes.</p>
     <label>Code reçu<input id="regCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000"></label>
     <h3>Personnalise ton profil</h3><p>Tu peux déjà choisir ton avatar, ta bannière, ta bio et tes couleurs.</p>
-    <label>Photo de profil<input id="regAvatar" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regAvatar','regAvatarPreview')"></label><img id="regAvatarPreview" class="upload-preview avatar-preview" alt="Aperçu de la photo">
-    <label>Bannière<input id="regBanner" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regBanner','regBannerPreview')"></label><img id="regBannerPreview" class="upload-preview banner-preview" alt="Aperçu de la bannière">
+    <label>Photo de profil<input id="regAvatar" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regAvatar','regAvatarPreview')"></label><img id="regAvatarPreview" class="upload-preview avatar-preview" alt="Aperçu de la photo" hidden>
+    <label>Bannière<input id="regBanner" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regBanner','regBannerPreview')"></label><img id="regBannerPreview" class="upload-preview banner-preview" alt="Aperçu de la bannière" hidden>
     <label>Bio<textarea id="regBio" maxlength="190" placeholder="Quelques mots sur toi…"></textarea></label>
     <div class="color-pair"><label>Couleur 1<input id="regColor1" type="color" value="#d9c7f5"></label><label>Couleur 2<input id="regColor2" type="color" value="#f3c9dc"></label></div>
     <button class="auth-primary" onclick="completeRegistration()">Vérifier et créer mon compte</button>
@@ -94,7 +94,7 @@ function readProfileImage(inputId, maxWidth, maxHeight) {
 async function previewProfileFile(inputId,previewId) {
   try {
     const data=await readProfileImage(inputId,previewId.toLowerCase().includes('banner')?1600:512,previewId.toLowerCase().includes('banner')?600:512);
-    if(data) $(previewId).src=data;
+    if(data) { $(previewId).src=data; $(previewId).hidden=false; }
   } catch(error) { say(error.message); }
 }
 async function completeRegistration() {
@@ -215,7 +215,7 @@ async function sendMessage(id, name) {
 
 async function profile() {
   $('view').innerHTML = `<section class="profile" style="--c1:${esc(me.color1)};--c2:${esc(me.color2)}">
-    <div class="banner" id="banner"></div>
+    <div class="banner" id="banner" style="background-image:linear-gradient(120deg,${esc(me.color1)},${esc(me.color2)})"></div>
     <div class="body"><img class="avatar" src="${esc(me.avatar || 'assets/lunaria_icon.jpg')}" alt="">
     <h2>${esc(me.name)}</h2><p class="profile-handle">@${esc(me.handle||me.name)}</p><span class="badge">${esc(me.role)}</span><p>${esc(me.bio || 'Bienvenue sur Lunaria.')}</p>
     <button onclick="show('Paramètres')">Modifier mon profil</button></div></section>
