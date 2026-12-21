@@ -499,8 +499,8 @@ const publicFiles = {
   '/sw.js': 'sw.js'
 };
 
-app.get('/branding/icon',(req,res)=>{const data=readSetting('app_icon','');const m=data.match(/^data:image\\/(jpeg|png|webp);base64,(.+)$/);if(!m)return res.sendFile(path.join(__dirname,'assets/lunaria_icon.jpg'));res.type(m[1]).send(Buffer.from(m[2],'base64'));});
-app.get('/manifest.json',(req,res)=>{const name=readSetting('app_name','Lunaria');res.json({id:'/',name,short_name:name,description:'Ton espace bots et scripts Discord.',lang:'fr',start_url:'/',scope:'/',display:'standalone',orientation:'portrait',background_color:'#191626',theme_color:'#191626',icons:[{src:'/branding/icon',sizes:'512x512',type:'image/webp',purpose:'any maskable'}]});});
+app.get('/branding/icon',(req,res)=>{const data=readSetting('app_icon','');const m=data.match(/^data:image\/(jpeg|png|webp);base64,(.+)$/);if(!m)return res.sendFile(path.join(__dirname,'assets/lunaria_icon.jpg'));res.type(m[1]).send(Buffer.from(m[2],'base64'));});
+app.get('/manifest.json',(req,res)=>{const name=readSetting('app_name','Lunaria');res.json({id:'/',name,short_name:name,description:'Ton espace bots et scripts Discord.',lang:'fr',start_url:'/',scope:'/',display:'standalone',orientation:'portrait',background_color:'#191626',theme_color:'#191626',icons:[{src:'/branding/icon',sizes:'512x512',purpose:'any maskable'}]});});
 app.get(Object.keys(publicFiles).filter(p=>p!=='/manifest.json'), (req, res, next) => {
   const file = publicFiles[req.path];
 
