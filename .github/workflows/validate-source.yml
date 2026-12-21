@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [lunaria-violet-bots-ui]
+    branches: [main, lunaria-violet-bots-ui]
 jobs:
   syntax:
     runs-on: ubuntu-latest
