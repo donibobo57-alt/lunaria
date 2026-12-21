@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS scripts (
   description TEXT NOT NULL,
   type TEXT NOT NULL CHECK (type IN ('bot','protect')),
   content TEXT NOT NULL,
-  approved INTEGER NOT NULL DEFAULT 0
+  approved INTEGER NOT NULL DEFAULT 0,
+  visibility TEXT NOT NULL DEFAULT 'community' CHECK (visibility IN ('community','private'))
 );
 CREATE TABLE IF NOT EXISTS bot_slots (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -82,6 +83,11 @@ CREATE TABLE IF NOT EXISTS settings (
 
 const hashPassword = (password, salt) =>
   crypto.scryptSync(password, salt, 32).toString('hex');
+
+// Migration douce des bases déjà créées avant la visibilité des scripts.
+try { db.exec("ALTER TABLE scripts ADD COLUMN visibility TEXT NOT NULL DEFAULT 'community'"); } catch (error) {
+  if (!String(error.message).includes('duplicate column')) throw error;
+}
 
 // Migre l'ancien bot unique vers l'emplacement 1, sans perdre son token chiffré.
 db.prepare(`INSERT OR IGNORE INTO bot_slots (user_id, slot, token, created_at)
