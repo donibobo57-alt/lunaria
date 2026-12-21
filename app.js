@@ -569,7 +569,7 @@ async function deleteScript(id) {
   await api('/scripts/'+id,null,'DELETE'); say('Script supprimé'); await show(page);
 }
 function parseScriptEditor(source) {
-  const text=String(source||'').trim().replace(/^module\.exports\s*=\s*/,'').replace(/;\\s*$/,'');
+  const text=String(source||'').trim().replace(/^module\.exports\s*=\s*/,'').replace(/;\s*$/,'');
   return JSON.parse(text);
 }
 function updateScriptCharacterCount() {
