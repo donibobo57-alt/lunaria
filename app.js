@@ -52,11 +52,72 @@ async function show(next) {
   me = await api('/me');
   $('credit').textContent = me.credit;
   $('wallpaper').style.backgroundImage = me.background ? `url("${me.background}")` : '';
-  $('nav').innerHTML = ['Profil', 'Boutique', 'Protection', 'Paramètres']
+  $('nav').innerHTML = ['Profil', 'Amis', 'Scripts', 'Protection', 'Paramètres']
     .map(t => `<button class="${t === page ? 'active' : ''}" onclick="show('${t}')">${t}</button>`).join('');
   if (page === 'Profil') await profile();
+  else if (page === 'Amis') await friends();
   else if (page === 'Paramètres') settings();
   else await shop(page === 'Protection' ? 'protect' : 'bot');
+}
+
+async function friends() {
+  const data = await api('/friends');
+  $('view').innerHTML = `
+    <section><h2>Ajouter un ami</h2>
+      <p>Recherche une personne avec son pseudo Lunaria pour lui envoyer une demande.</p>
+      <div class="friend-add">${field('friendName', 'Pseudo', '')}
+      <button onclick="addFriend()">Envoyer la demande</button></div>
+    </section>
+    <section><h2>Mes amis · ${data.friends.length}</h2>
+      ${data.friends.map(p => `<article class="friend-row">
+        <img class="avatar small" src="${esc(p.avatar || 'icon.jpg')}" alt="">
+        <div class="friend-info"><strong>${esc(p.name)}</strong><small>${esc(p.bio || 'Membre de Lunaria')}</small></div>
+        <button onclick="openChat(${p.id}, '${esc(p.name)}')">Message privé</button>
+        <button class="ghost" onclick="removeFriend(${p.friendshipId})" aria-label="Retirer cet ami">×</button>
+      </article>`).join('') || '<p>Tu n’as pas encore d’amis. Envoie une demande pour commencer !</p>'}
+    </section>
+    <section><h2>Demandes reçues · ${data.incoming.length}</h2>
+      ${data.incoming.map(p => `<article class="friend-row">
+        <img class="avatar small" src="${esc(p.avatar || 'icon.jpg')}" alt="">
+        <strong>${esc(p.name)}</strong>
+        <button onclick="acceptFriend(${p.requestId})">Accepter</button>
+        <button class="ghost" onclick="removeFriend(${p.requestId})">Refuser</button>
+      </article>`).join('') || '<p>Aucune demande en attente.</p>'}
+    </section>
+    <section><h2>Demandes envoyées · ${data.outgoing.length}</h2>
+      ${data.outgoing.map(p => `<p>${esc(p.name)} · En attente</p>`).join('') || '<p>Aucune demande envoyée.</p>'}
+    </section>`;
+}
+async function addFriend() {
+  await api('/friends/request', { name: $('friendName').value.trim() });
+  say('Demande envoyée');
+  await friends();
+}
+async function acceptFriend(id) {
+  await api(`/friends/${id}/accept`);
+  say('Demande acceptée');
+  await friends();
+}
+async function removeFriend(id) {
+  await api(`/friends/${id}`, null, 'DELETE');
+  say('Demande ou amitié supprimée');
+  await friends();
+}
+async function openChat(id, name) {
+  const data = await api(`/messages/${id}`);
+  $('view').innerHTML = `
+    <section class="chat-head"><button class="ghost" onclick="show('Amis')">← Amis</button><h2>${esc(name)}</h2><small>Conversation privée entre amis</small></section>
+    <section class="private-chat" id="chatMessages">
+      ${data.messages.map(m => `<div class="message ${m.senderId === me.id ? 'mine' : ''}"><p>${esc(m.body)}</p><small>${new Date(m.createdAt).toLocaleString()}</small></div>`).join('') || '<p>Début de votre conversation.</p>'}
+    </section>
+    <section class="chat-compose"><textarea id="messageBody" rows="2" maxlength="2000" placeholder="Écris un message privé…"></textarea>
+      <button onclick="sendMessage(${id}, '${esc(name)}')">Envoyer</button></section>`;
+}
+async function sendMessage(id, name) {
+  const body = $('messageBody').value.trim();
+  if (!body) return;
+  await api(`/messages/${id}`, { body });
+  await openChat(id, name);
 }
 
 async function profile() {
@@ -68,7 +129,7 @@ async function profile() {
     (bot.online
       ? `<section><img class="avatar" src="${esc(bot.avatar)}" alt=""><h2>${esc(bot.tag)}</h2>
          <p>En ligne<br>ID : ${esc(bot.id)}<br>Serveurs : ${bot.servers}</p>
-         <button onclick="show('Boutique')">Choisir un script</button></section>`
+         <button onclick="show('Scripts')">Choisir un script</button></section>`
       : `<section><h2>Connecte ton bot</h2>
          <label>Token du bot<input id="t" type="password" autocomplete="off"></label>
          <button onclick="connect()">Connecter le bot</button></section>`);

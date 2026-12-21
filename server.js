@@ -12,7 +12,8 @@ const PORT = Number(process.env.PORT) || 3000;
 app.disable('x-powered-by');
 app.use(express.json({ limit: '50kb' }));
 
-const sessions = new Map();
+const SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
+const sessionHash = token => crypto.createHash('sha256').update(token).digest('hex');
 const attempts = new Map();
 
 function fail(message) {
@@ -23,9 +24,12 @@ function route(method, routePath, handler, open = false) {
   app[method]('/api' + routePath, async (req, res) => {
     try {
       const sessionToken = req.get('Authorization') || '';
-      const userId = sessions.get(sessionToken);
-      const user = userId
-        ? db.prepare('SELECT * FROM users WHERE id = ?').get(userId)
+      const savedSession = sessionToken
+        ? db.prepare('SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?')
+            .get(sessionHash(sessionToken), Date.now())
+        : null;
+      const user = savedSession
+        ? db.prepare('SELECT * FROM users WHERE id = ?').get(savedSession.user_id)
         : null;
 
       if (!open && !user) {
@@ -46,7 +50,9 @@ function route(method, routePath, handler, open = false) {
 
 function openSession(id) {
   const token = crypto.randomUUID();
-  sessions.set(token, id);
+  const now = Date.now();
+  db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
+    .run(sessionHash(token), id, now, now + SESSION_TTL);
   return { session: token };
 }
 
@@ -148,6 +154,72 @@ route('post', '/login', req => {
 
   return openSession(user.id);
 }, true);
+
+
+// DÉCONNEXION ET SESSIONS DURABLES
+route('post', '/logout', (req, user) => {
+  const token = req.get('Authorization') || '';
+  if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sessionHash(token));
+});
+
+// AMIS ET MESSAGES PRIVÉS (aucun système de salons)
+function areFriends(a, b) {
+  return !!db.prepare("SELECT 1 FROM friendships WHERE status = 'accepted' AND ((requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?))")
+    .get(a, b, b, a);
+}
+route('get', '/friends', (req, user) => {
+  const rows = db.prepare(`
+    SELECT f.id, f.status, f.requester_id, f.addressee_id,
+      u.id AS person_id, u.name, u.avatar, u.bio, u.role
+    FROM friendships f
+    JOIN users u ON u.id = CASE WHEN f.requester_id = ? THEN f.addressee_id ELSE f.requester_id END
+    WHERE f.requester_id = ? OR f.addressee_id = ?
+    ORDER BY f.created_at DESC
+  `).all(user.id, user.id, user.id);
+  return {
+    friends: rows.filter(r => r.status === 'accepted').map(r => ({ id:r.person_id, name:r.name, avatar:r.avatar, bio:r.bio, friendshipId:r.id })),
+    incoming: rows.filter(r => r.status === 'pending' && r.addressee_id === user.id).map(r => ({ id:r.person_id, name:r.name, avatar:r.avatar, requestId:r.id })),
+    outgoing: rows.filter(r => r.status === 'pending' && r.requester_id === user.id).map(r => ({ id:r.person_id, name:r.name, avatar:r.avatar, requestId:r.id }))
+  };
+});
+route('post', '/friends/request', (req, user) => {
+  const name = String((req.body || {}).name || '').trim();
+  checkName(name);
+  const target = db.prepare('SELECT id FROM users WHERE name = ? COLLATE NOCASE').get(name);
+  if (!target || target.id === user.id) fail('Utilisateur introuvable');
+  const existing = db.prepare('SELECT id, status FROM friendships WHERE (requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?)')
+    .get(user.id, target.id, target.id, user.id);
+  if (existing) fail(existing.status === 'accepted' ? 'Vous êtes déjà amis' : 'Une demande existe déjà');
+  db.prepare('INSERT INTO friendships (requester_id, addressee_id, status, created_at) VALUES (?, ?, \'pending\', ?)')
+    .run(user.id, target.id, Date.now());
+});
+route('post', '/friends/:id/accept', (req, user) => {
+  const result = db.prepare("UPDATE friendships SET status = 'accepted' WHERE id = ? AND addressee_id = ? AND status = 'pending'")
+    .run(Number(req.params.id), user.id);
+  if (!result.changes) fail('Demande introuvable');
+});
+route('delete', '/friends/:id', (req, user) => {
+  db.prepare('DELETE FROM friendships WHERE id = ? AND (requester_id = ? OR addressee_id = ?)')
+    .run(Number(req.params.id), user.id, user.id);
+});
+route('get', '/messages/:id', (req, user) => {
+  const other = Number(req.params.id);
+  if (!Number.isSafeInteger(other) || !areFriends(user.id, other)) fail('Messages réservés aux amis');
+  const rows = db.prepare(`SELECT id, sender_id AS senderId, recipient_id AS recipientId, body, created_at AS createdAt
+    FROM private_messages WHERE (sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?)
+    ORDER BY id DESC LIMIT 100`).all(user.id, other, other, user.id).reverse();
+  db.prepare('UPDATE private_messages SET read_at = ? WHERE sender_id = ? AND recipient_id = ? AND read_at IS NULL')
+    .run(Date.now(), other, user.id);
+  return { messages: rows };
+});
+route('post', '/messages/:id', (req, user) => {
+  const other = Number(req.params.id);
+  const body = String((req.body || {}).body || '').trim();
+  if (!Number.isSafeInteger(other) || !areFriends(user.id, other)) fail('Messages réservés aux amis');
+  if (!body || body.length > 2000) fail('Message vide ou trop long (2000 caractères maximum)');
+  db.prepare('INSERT INTO private_messages (sender_id, recipient_id, body, created_at) VALUES (?, ?, ?, ?)')
+    .run(user.id, other, body, Date.now());
+});
 
 // PROFIL
 route('get', '/me', (req, user) => {
@@ -254,12 +326,7 @@ route('put', '/password', (req, user) => {
     user.id
   );
 
-  for (const [token, id] of sessions) {
-    if (id === user.id) {
-      sessions.delete(token);
-    }
-  }
-
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
   return openSession(user.id);
 });
 

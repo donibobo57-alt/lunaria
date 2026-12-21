@@ -34,6 +34,33 @@ CREATE TABLE IF NOT EXISTS installs (
   script_id INTEGER NOT NULL REFERENCES scripts(id) ON DELETE CASCADE,
   PRIMARY KEY (user_id, script_id)
 );
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS friendships (
+  id INTEGER PRIMARY KEY,
+  requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  addressee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted')),
+  created_at INTEGER NOT NULL,
+  UNIQUE(requester_id, addressee_id),
+  CHECK(requester_id <> addressee_id)
+);
+CREATE INDEX IF NOT EXISTS friendships_people_idx ON friendships(requester_id, addressee_id, status);
+CREATE TABLE IF NOT EXISTS private_messages (
+  id INTEGER PRIMARY KEY,
+  sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  read_at INTEGER,
+  CHECK(sender_id <> recipient_id)
+);
+CREATE INDEX IF NOT EXISTS private_messages_pair_idx ON private_messages(sender_id, recipient_id, id);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
