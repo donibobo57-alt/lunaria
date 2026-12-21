@@ -3,7 +3,7 @@
 *{box-sizing:border-box}
 html{min-height:100%;scroll-behavior:smooth}
 body{position:relative;isolation:isolate;margin:0 auto;width:min(100%,920px);min-height:100vh;padding:18px 18px 112px;color:var(--ink);font:500 15px/1.65 'Nunito Sans',sans-serif;letter-spacing:.012em}
-#wallpaper{position:fixed;inset:0;z-index:-2;background:#130d24 url('assets/lunaria_icon.jpg') center center/cover no-repeat;filter:saturate(.92) brightness(.72)}
+#wallpaper{position:fixed;inset:0;z-index:-2;background:radial-gradient(ellipse at 18% 8%,rgba(107,73,153,.28),transparent 42%),linear-gradient(145deg,#130d24,#1b1230 58%,#241638)}
 #wallpaper:after{content:"";position:absolute;inset:0;background:linear-gradient(140deg,rgba(13,8,27,.64),rgba(25,14,43,.76) 54%,rgba(36,18,57,.7));backdrop-filter:blur(5px)}
 .topbar{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 25px;padding:8px 4px}
 .brand{display:flex;align-items:center;gap:13px;min-width:0}

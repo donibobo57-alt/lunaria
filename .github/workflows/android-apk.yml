@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
     paths: ["android/**", ".github/workflows/android-apk.yml"]
+  pull_request:
+    paths: ["android/**", ".github/workflows/android-apk.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,13 +20,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Construire l'APK
+      - name: Construire l'APK Android
         working-directory: android
         run: gradle --no-daemon assembleDebug
+      - name: Préparer le fichier partageable
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Lunaria.apk
       - name: Publier l'APK
         uses: actions/upload-artifact@v4
         with:
           name: Lunaria-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: Lunaria.apk
           if-no-files-found: error
           retention-days: 14

@@ -51,8 +51,7 @@ async function show(next) {
   page = next;
   me = await api('/me');
   $('credit').textContent = me.credit;
-  // Le fond global reste toujours l'image officielle du logo Lunaria.
-  $('wallpaper').style.backgroundImage = "url('assets/lunaria_icon.jpg')";
+  // Le logo officiel reste réservé à l'identité de l'application ; le fond est indépendant.
   $('nav').innerHTML = ['Profil', 'Bots', 'Amis', 'Scripts', 'Protection', 'Paramètres']
     .map(t => `<button class="${t === page ? 'active' : ''}" onclick="show('${t}')">${t}</button>`).join('');
   if (page === 'Profil') await profile();
