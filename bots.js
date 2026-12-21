@@ -337,7 +337,7 @@ function registerRoutes(app, route) {
     await restartForScriptChange(user.id,slot);
     return {ok:true,id:Number(result.lastInsertRowid),commandCount:commands.length,filesImported:sources,filesSkipped:skipped.length,status:'Import terminé et commandes slash synchronisées.'};
   });
-  route('post', '/bots/:slot/custom-scripts', (req,user) => {
+  route('post', '/bots/:slot/custom-scripts', async (req,user) => {
     const slot=Number(req.params.slot), body=req.body||{};
     if(![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
     if(db.prepare("SELECT value FROM settings WHERE key='tokens_locked'").get()?.value==='true') throw new Error('L’ajout de nouveaux tokens est temporairement verrouillé par l’Owner.');
@@ -349,7 +349,7 @@ function registerRoutes(app, route) {
     const bot=getProfile(user.id,slot);
     return {id:Number(result.lastInsertRowid),title,commandCount:checked.commands.length,charCount:checked.size,limit:checked.limit,online:bot.online,status:bot.online?'BOT READY — '+bot.tag:'SCRIPT VALIDÉ — bot hors ligne, reconnecte-le pour tester'};
   });
-  route('put', '/bots/:slot/custom-scripts/:id', (req,user) => {
+  route('put', '/bots/:slot/custom-scripts/:id', async (req,user) => {
     const slot=Number(req.params.slot), id=Number(req.params.id), body=req.body||{};
     if(![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
     if(!db.prepare('SELECT id FROM bot_custom_scripts WHERE id=? AND user_id=? AND slot=?').get(id,user.id,slot)) throw new Error('Script introuvable.');
@@ -360,7 +360,7 @@ function registerRoutes(app, route) {
     const bot=getProfile(user.id,slot);
     return {id,title,commandCount:checked.commands.length,charCount:checked.size,limit:checked.limit,online:bot.online,status:bot.online?'BOT READY — '+bot.tag:'SCRIPT VALIDÉ — bot hors ligne, reconnecte-le pour tester'};
   });
-  route('delete', '/bots/:slot/custom-scripts/:id', (req,user) => {
+  route('delete', '/bots/:slot/custom-scripts/:id', async (req,user) => {
     const slot=Number(req.params.slot); if(![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
     db.prepare('DELETE FROM bot_custom_scripts WHERE id=? AND user_id=? AND slot=?').run(Number(req.params.id),user.id,slot);
     await restartForScriptChange(user.id,slot);
@@ -405,14 +405,14 @@ function registerRoutes(app, route) {
       FROM scripts s WHERE (s.visibility='community' AND s.approved=1) OR s.author_id=? ORDER BY s.id DESC`)
       .all(user.id,slot,user.id).map(s=>({...s,content:JSON.parse(s.content)}));
   });
-  route('post', '/bots/:slot/scripts/:id', (req, user) => {
+  route('post', '/bots/:slot/scripts/:id', async (req, user) => {
     const slot=Number(req.params.slot), id=Number(req.params.id);
     if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
     if (!db.prepare("SELECT 1 FROM scripts WHERE id=? AND approved=1 AND (visibility='community' OR author_id=?)").get(id,user.id)) throw new Error('Script indisponible');
     db.prepare('INSERT OR IGNORE INTO bot_installs(user_id,slot,script_id) VALUES(?,?,?)').run(user.id,slot,id);
     await restartForScriptChange(user.id,slot);
   });
-  route('delete', '/bots/:slot/scripts/:id', (req, user) => {
+  route('delete', '/bots/:slot/scripts/:id', async (req, user) => {
     const slot=Number(req.params.slot);
     if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
     db.prepare('DELETE FROM bot_installs WHERE user_id=? AND slot=? AND script_id=?').run(user.id,slot,Number(req.params.id));
