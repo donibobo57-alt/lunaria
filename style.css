@@ -160,3 +160,29 @@ nav button:focus-visible{outline-offset:-2px}
   .topbar{gap:8px}
   .top-actions{gap:6px}
 }
+
+/* Navigation mobile : afficher les sept rubriques sans devoir faire défiler */
+@media(max-width:520px){
+  body{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
+  nav{
+    display:grid;
+    grid-template-columns:repeat(4,minmax(0,1fr));
+    justify-content:stretch;
+    align-items:center;
+    gap:4px;
+    width:calc(100% - 16px);
+    max-width:calc(100vw - 16px);
+    overflow:visible;
+    padding:7px;
+  }
+  nav button{
+    min-width:0;
+    width:100%;
+    min-height:38px;
+    padding:7px 2px;
+    font-size:10px;
+    line-height:1.15;
+    white-space:normal;
+    flex:initial;
+  }
+}
