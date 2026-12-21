@@ -330,6 +330,12 @@ function settings() {
     <img id="bannerPreview" class="upload-preview banner-preview" src="${esc(me.banner||'')}" alt="Aperçu bannière" ${me.banner?'':'hidden'}>
     <div class="color-pair"><label>Couleur 1<input id="color1" type="color" value="${esc(me.color1)}"></label><label>Couleur 2<input id="color2" type="color" value="${esc(me.color2)}"></label></div>
     <button class="auth-primary" onclick="saveProfile()">Enregistrer mon profil</button></section>
+  <section><h2>Application</h2>
+    <p>Retrouve ici les fonctions qui étaient dans la barre du haut.</p>
+    <button class="ghost notification-button" type="button" onclick="showNotifications()">♢ Notifications <span id="notificationCount" hidden></span></button>
+    <button class="ghost" type="button" onclick="installLunaria()">↓ Installer Lunaria</button>
+    <button class="ghost" type="button" onclick="updateLunaria()">↻ Vérifier les mises à jour</button>
+  </section>
   <section><h2>Mot de passe</h2>
     <label>Mot de passe actuel</label><div class="password-wrap"><input id="current" type="password"><button class="password-toggle" type="button" onclick="togglePassword('current', this)" aria-label="Afficher le mot de passe">◉</button></div>
     <label>Nouveau mot de passe</label><div class="password-wrap"><input id="next" type="password"><button class="password-toggle" type="button" onclick="togglePassword('next', this)" aria-label="Afficher le mot de passe">◉</button></div>
