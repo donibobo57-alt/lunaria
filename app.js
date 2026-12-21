@@ -26,14 +26,25 @@ function remember(value) {
 }
 
 async function api(path, body, method = body ? 'POST' : 'GET') {
-  const r = await fetch('/api' + path, {
-    method,
-    headers: { 'Content-Type': 'application/json', Authorization: session },
-    body: body && JSON.stringify(body)
-  });
-  const data = await r.json();
-  if (r.status === 401) { remember(''); auth(); }
-  if (!r.ok) { say(data.error); throw new Error(data.error); }
+  let response, data;
+  try {
+    response = await fetch('/api' + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: session },
+      body: body && JSON.stringify(body)
+    });
+    data = await response.json();
+  } catch {
+    const message = 'Lunaria ne parvient pas à joindre le serveur. Vérifie ta connexion puis réessaie.';
+    say(message);
+    throw new Error(message);
+  }
+  if (response.status === 401) { remember(''); auth(); }
+  if (!response.ok) {
+    const message = data && data.error ? data.error : 'Une erreur serveur est survenue.';
+    say(message);
+    throw new Error(message);
+  }
   return data;
 }
 
@@ -57,6 +68,7 @@ function showRegister() {
     <button class="ghost" onclick="auth()">Retour à la connexion</button></section>`;
 }
 async function beginRegistration() {
+  try {
   const draft={email:$('regEmail').value.trim(),name:$('regName').value.trim(),handle:$('regHandle').value.trim(),password:$('regPassword').value};
   await api('/register/start',draft);
   registrationDraft=draft;
@@ -69,6 +81,7 @@ async function beginRegistration() {
     <div class="color-pair"><label>Couleur 1<input id="regColor1" type="color" value="#d9c7f5"></label><label>Couleur 2<input id="regColor2" type="color" value="#f3c9dc"></label></div>
     <button class="auth-primary" onclick="completeRegistration()">Vérifier et créer mon compte</button>
     <button class="ghost" onclick="showRegister()">Recommencer</button></section>`;
+  } catch(error) { say(error.message || 'Impossible de commencer l’inscription.'); }
 }
 function readProfileImage(inputId, maxWidth, maxHeight) {
   const file=$(inputId)?.files?.[0];
@@ -98,12 +111,14 @@ async function previewProfileFile(inputId,previewId) {
   } catch(error) { say(error.message); }
 }
 async function completeRegistration() {
-  if(!registrationDraft) return showRegister();
-  const avatar=await readProfileImage('regAvatar',512,512);
-  const banner=await readProfileImage('regBanner',1600,600);
-  const payload={...registrationDraft,code:$('regCode').value.trim(),avatar,banner,bio:$('regBio').value.trim(),color1:$('regColor1').value,color2:$('regColor2').value};
-  const data=await api('/register/complete',payload);
-  registrationDraft=null; remember(data.session); await show('Profil');
+  try {
+    if(!registrationDraft) return showRegister();
+    const avatar=await readProfileImage('regAvatar',512,512);
+    const banner=await readProfileImage('regBanner',1600,600);
+    const payload={...registrationDraft,code:$('regCode').value.trim(),avatar,banner,bio:$('regBio').value.trim(),color1:$('regColor1').value,color2:$('regColor2').value};
+    const data=await api('/register/complete',payload);
+    registrationDraft=null; remember(data.session); await show('Profil');
+  } catch(error) { say(error.message || 'Impossible de terminer la création du compte.'); }
 }
 async function enter(kind) {
   const data = await api('/login', { name: $('n').value.trim(), password: $('p').value });
@@ -330,12 +345,14 @@ function settings() {
 }
 
 async function saveProfile() {
-  const avatar=await readProfileImage('avatarFile',512,512);
-  const banner=await readProfileImage('bannerFile',1600,600);
-  const body={name:$('name').value.trim(),handle:$('handle').value.trim(),bio:$('bio').value.trim(),avatar:avatar||me.avatar||'',banner:banner||me.banner||'',color1:$('color1').value,color2:$('color2').value};
-  await api('/profile',body,'PUT');
-  await show('Profil');
-  say('Profil enregistré');
+  try {
+    const avatar=await readProfileImage('avatarFile',512,512);
+    const banner=await readProfileImage('bannerFile',1600,600);
+    const body={name:$('name').value.trim(),handle:$('handle').value.trim(),bio:$('bio').value.trim(),avatar:avatar||me.avatar||'',banner:banner||me.banner||'',color1:$('color1').value,color2:$('color2').value};
+    await api('/profile',body,'PUT');
+    await show('Profil');
+    say('Profil enregistré');
+  } catch(error) { say(error.message || 'Impossible d’enregistrer le profil.'); }
 }
 async function savePassword() {
   const data = await api('/password', { current: $('current').value, next: $('next').value }, 'PUT');
