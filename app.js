@@ -162,7 +162,7 @@ async function show(next) {
   $('credit').textContent = me.credit;
   // Le logo officiel reste réservé à l'identité de l'application ; le fond est indépendant.
   $('nav').innerHTML = ['Profil', 'Bots', 'Amis', 'GitHub', 'Scripts', 'Protection', 'Paramètres']
-    .map(t => `<button class="${t === page ? 'active' : ''}" onclick="show('${t}')">${t}</button>`).join('');
+    .map(t => `<button type="button" class="${t === page ? 'active' : ''}" aria-current="${t === page ? 'page' : 'false'}" onclick="show('${t}')">${t}</button>`).join('');
   if (page === 'Profil') await profile();
   else if (page === 'GitHub') await githubPage();
   else if (page === 'Bots') await botsPage();
