@@ -141,3 +141,9 @@ section>p{line-height:1.75;margin:10px 0 17px}
 
 /* Défilement fluide et zones de saisie plus compactes */
 html{overflow-y:auto;overscroll-behavior-y:contain}body{overflow-x:hidden;overflow-y:visible;min-height:100dvh}#view{min-height:1px}textarea#code{min-height:180px;max-height:55vh;overflow:auto}section{overflow:visible}
+
+.chat-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.chat-actions small{color:#718096;font-size:12px}
+.private-chat{scroll-behavior:smooth;overscroll-behavior:contain}
+.message{overflow-wrap:anywhere;word-break:break-word}
+@media(max-width:520px){.chat-actions{align-items:stretch}.chat-actions button{width:100%;margin-right:0}}
