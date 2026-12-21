@@ -66,3 +66,8 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:10px}
 .bot-profile .avatar.small{margin:0;border-width:2px}
 .bot-slot{background:linear-gradient(145deg,rgba(56,39,86,.74),rgba(27,20,45,.8))}
 [hidden]{display:none!important}
+
+.notification-button{position:relative}
+.notification-button span{position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;padding:0 4px;display:grid;place-items:center;border-radius:999px;background:#e6a3c8;color:#28152f;font-size:10px;font-weight:900;border:2px solid #211632}
+.notification-row.is-unread{border-color:rgba(197,154,255,.55);background:linear-gradient(145deg,rgba(86,57,119,.62),rgba(25,19,42,.82))}
+.notification-row.is-read{opacity:.78}
