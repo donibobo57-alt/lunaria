@@ -5,6 +5,7 @@ let notificationTimer = null;
 let botUptimeTimer = null;
 let deferredInstallPrompt = null;
 let appServiceWorker = null;
+let appBrandingCache = null;
 let chatRefreshTimer = null;
 let activeChat = null;
 const $ = id => document.getElementById(id);
@@ -159,7 +160,7 @@ async function show(next) {
   if(next!=='Bots' && botUptimeTimer){clearInterval(botUptimeTimer);botUptimeTimer=null;}
   me = await api('/me');
   $('credit').textContent = me.credit;
-  try { const brand=await api('/branding'); document.title=brand.name||'Lunaria'; const brandTitle=document.querySelector('.brand h1'); if(brandTitle)brandTitle.textContent=brand.name||'Lunaria'; const logo=document.querySelector('.brand-mark img'); if(logo)logo.src=brand.icon+'?v=1'; if(brand.background)$('wallpaper').style.backgroundImage='url("'+brand.background+'")'; } catch {}
+  try { if(!appBrandingCache) appBrandingCache=await api('/branding'); const brand=appBrandingCache; document.title=brand.name||'Lunaria'; const brandTitle=document.querySelector('.brand h1'); if(brandTitle)brandTitle.textContent=brand.name||'Lunaria'; const logo=document.querySelector('.brand-mark img'); if(logo)logo.src=brand.icon+'?v=1'; if(brand.background)$('wallpaper').style.backgroundImage='url("'+brand.background+'")'; } catch {}
   // Le logo officiel reste réservé à l'identité de l'application ; le fond est indépendant.
   $('nav').innerHTML = ['Profil', 'Bots', 'Amis', 'GitHub', 'Scripts', 'Protection', 'Paramètres']
     .map(t => `<button type="button" class="${t === page ? 'active' : ''}" aria-current="${t === page ? 'page' : 'false'}" onclick="show('${t}')">${t}</button>`).join('');
@@ -412,7 +413,7 @@ async function previewOwnerImage(inputId,previewId) { try { const data=await rea
 async function saveOwnerAppearance() {
   try { const current=await api('/owner/console'); const icon=await readProfileImage('ownerIconFile',512,512); const background=await readProfileImage('ownerBackgroundFile',1600,1000);
     await api('/owner/console',{branding:{name:$('ownerAppName').value.trim(),icon:icon||current.branding.icon,background:background||current.branding.background},protection:current.protection,intervalHours:current.intervalHours},'PUT');
-    document.title=$('ownerAppName').value.trim()||'Lunaria'; const logo=document.querySelector('.brand-mark img'); if(logo)logo.src='/branding/icon?v='+Date.now(); if(background)$('wallpaper').style.backgroundImage='url("'+background+'")'; if(icon){const f=document.querySelector('link[rel="icon"]');if(f)f.href='/branding/icon?v='+Date.now();}
+    appBrandingCache={name:$('ownerAppName').value.trim()||'Lunaria',background:background||current.branding.background,icon:'/branding/icon'}; document.title=appBrandingCache.name; const brandTitle=document.querySelector('.brand h1'); if(brandTitle)brandTitle.textContent=appBrandingCache.name; const logo=document.querySelector('.brand-mark img'); if(logo)logo.src='/branding/icon?v='+Date.now(); if(background)$('wallpaper').style.backgroundImage='url("'+background+'")'; if(icon){const f=document.querySelector('link[rel="icon"]');if(f)f.href='/branding/icon?v='+Date.now();}
     say('Apparence enregistrée.');
   } catch(e){say(e.message||'Impossible de sauvegarder l’apparence.');}
 }
