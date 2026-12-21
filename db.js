@@ -106,3 +106,19 @@ db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)')
   .run('credit', 'Créé par owner');
 
 module.exports = { db, hashPassword };
+
+
+// Notifications persistantes (centre de notifications Lunaria).
+db.exec(`
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  link TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  read_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications(user_id, read_at, id);
+`);

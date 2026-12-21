@@ -1,6 +1,7 @@
 let session = localStorage.getItem('lunaria') || '';
 let me;
 let page = 'Profil';
+let notificationTimer = null;
 const $ = id => document.getElementById(id);
 const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
@@ -45,6 +46,32 @@ async function enter(kind) {
   const data = await api('/' + kind, { name: $('n').value.trim(), password: $('p').value });
   remember(data.session);
   show('Profil');
+}
+
+async function refreshNotificationBadge() {
+  if (!session) return;
+  try {
+    const data = await api('/notifications');
+    const badge = $('notificationCount');
+    if (!badge) return;
+    badge.textContent = data.unread > 9 ? '9+' : String(data.unread);
+    badge.hidden = data.unread === 0;
+  } catch {}
+}
+async function showNotifications() {
+  const data = await api('/notifications');
+  $('view').innerHTML = `<section><div class="bot-slot-head"><h2>Notifications</h2><button class="ghost" onclick="markAllNotificationsRead()">Tout marquer comme lu</button></div><p>Demandes d’amis et nouveaux messages reçus sur Lunaria.</p></section>` +
+    (data.notifications.map(n => `<section class="notification-row ${n.readAt ? 'is-read' : 'is-unread'}"><div class="bot-slot-head"><strong>${esc(n.title)}</strong><small>${new Date(n.createdAt).toLocaleString()}</small></div><p>${esc(n.body)}</p><button onclick="openNotification(${n.id}, '${esc(n.link)}')">${n.link === 'Amis' ? 'Ouvrir les amis' : 'Ouvrir'}</button></section>`).join('') || '<section>Aucune notification pour le moment.</section>');
+}
+async function openNotification(id, link) {
+  await api('/notifications/read', { id });
+  await refreshNotificationBadge();
+  if (link === 'Amis') await show('Amis'); else await showNotifications();
+}
+async function markAllNotificationsRead() {
+  await api('/notifications/read-all', {});
+  await refreshNotificationBadge();
+  await showNotifications();
 }
 
 async function show(next) {
@@ -291,5 +318,5 @@ async function publish(type) {
   say(me.role === 'member' ? 'Script envoyé aux admins' : 'Script créé');
 }
 
-if (session) show('Profil');
+if (session) { show('Profil'); refreshNotificationBadge(); notificationTimer = setInterval(refreshNotificationBadge, 30000); }
 else auth();
