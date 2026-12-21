@@ -308,6 +308,9 @@ route('put', '/profile', (req, user) => {
   if(duplicateHandle) fail('Identifiant @ déjà utilisé.');
   db.prepare('UPDATE users SET name=?,handle=?,bio=?,avatar=?,banner=?,color1=?,color2=?,background=? WHERE id=?')
     .run(profile.name,String(profile.handle).toLowerCase(),String(profile.bio||'').slice(0,190),avatar,banner,profile.color1,profile.color2,profile.background||'',user.id);
+  const saved=db.prepare('SELECT id,name,handle,role,bio,avatar,banner,color1,color2,background FROM users WHERE id=?').get(user.id);
+  if(!saved) fail('Le profil n’a pas pu être relu après son enregistrement.');
+  return saved;
 });
 
 // Export de profil : uniquement les champs personnels, jamais les mots de passe,
