@@ -116,6 +116,7 @@ module.exports = (app, route) => {
     if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
     stop(user.id, slot);
     db.prepare('DELETE FROM bot_slots WHERE user_id=? AND slot=?').run(user.id, slot);
+    if (slot === 1) db.prepare('UPDATE users SET token=NULL WHERE id=?').run(user.id);
     db.prepare('DELETE FROM bot_installs WHERE user_id=? AND slot=?').run(user.id, slot);
   });
   route('get', '/bots/:slot/scripts', (req, user) => {
@@ -164,7 +165,7 @@ module.exports = (app, route) => {
     if(!response.ok) throw new Error(response.status===404?'Fichier introuvable ou dépôt privé':'Impossible de lire ce dépôt GitHub');
     const file=await response.json();
     if(file.type!=='file' || !file.content || file.size>30000) throw new Error('Le fichier doit être un petit fichier JSON');
-    const decoded=Buffer.from(file.content.replace(/\\n/g,''),'base64').toString('utf8');
+    const decoded=Buffer.from(file.content.replace(/\\s/g,''),'base64').toString('utf8');
     let config; try { config=clean(JSON.parse(decoded)); } catch { throw new Error('Le fichier doit contenir une configuration JSON Lunaria valide'); }
     if(!title||!description) throw new Error('Titre et description obligatoires');
     const visibility=req.body.visibility==='private'?'private':'community';
