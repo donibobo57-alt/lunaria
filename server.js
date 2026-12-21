@@ -38,6 +38,9 @@ function route(method, routePath, handler, open = false) {
       if (!open && !user) {
         return res.status(401).json({ error: 'Connecte-toi' });
       }
+      if (!open && user && readSetting('app_locked','false')==='true' && user.role!=='owner' && routePath!=='/logout') {
+        return res.status(423).json({ error: 'Lunaria est en mode maintenance. Seul l’Owner peut accéder à l’application pour le moment.' });
+      }
 
       const result = await handler(req, user);
       return res.json(result || { ok: true });
@@ -111,6 +114,7 @@ function samePassword(password, user) {
 
 // INSCRIPTION SANS VERIFICATION EMAIL : mot de passe robuste + session directe.
 route('post', '/register', req => {
+  if(readSetting('app_locked','false')==='true') fail('Lunaria est en mode maintenance : les inscriptions sont suspendues.');
   const now = Date.now(), ip = req.ip || 'unknown';
   const recent = (registrationAttempts.get(ip) || []).filter(time => now - time < 60 * 60 * 1000);
   if (recent.length >= 8) fail('Trop de demandes depuis cette connexion. Réessaie plus tard.');
@@ -166,6 +170,7 @@ route('post', '/login', req => {
     fail('Identifiants incorrects');
   }
 
+  if(readSetting('app_locked','false')==='true' && user.role!=='owner') fail('Lunaria est en mode maintenance. Seul l’Owner peut se connecter.');
   attempts.delete(key);
 
   return openSession(user.id);
@@ -492,6 +497,10 @@ async function bootstrapRemoteBackup() {
   return restored;
 }
 route('get','/branding',(req,user)=>({name:readSetting('app_name','Lunaria'),background:readSetting('app_background',''),icon:'/branding/icon'}));
+route('get','/owner/system-controls',(req,user)=>{ownerOnly(user);return {lockApp:readSetting('app_locked','false')==='true',lockBots:readSetting('bots_locked','false')==='true',lockTokens:readSetting('tokens_locked','false')==='true'};});
+route('put','/owner/system-controls',(req,user)=>{ownerOnly(user);const b=req.body||{};writeSetting('app_locked',b.lockApp?'true':'false');writeSetting('bots_locked',b.lockBots?'true':'false');writeSetting('tokens_locked',b.lockTokens?'true':'false');if(b.lockBots){for(const slot of db.prepare('SELECT user_id,slot FROM bot_slots').all())botsModule.stop(slot.user_id,slot.slot);}return {ok:true};});
+route('get','/owner/publications',(req,user)=>{ownerOnly(user);return db.prepare("SELECT s.id,s.title,s.description,s.approved,s.visibility,s.created_at,u.name AS author FROM scripts s JOIN users u ON u.id=s.author_id WHERE s.visibility='community' ORDER BY s.approved ASC,s.id DESC").all();});
+route('put','/owner/publications/:id',(req,user)=>{ownerOnly(user);const id=Number(req.params.id),approved=!!(req.body||{}).approved;if(!db.prepare("SELECT id FROM scripts WHERE id=? AND visibility='community'").get(id))fail('Publication introuvable.');db.prepare('UPDATE scripts SET approved=? WHERE id=?').run(approved?1:0,id);return {ok:true};});
 route('get','/owner/console',async (req,user)=>{ownerOnly(user);const backups=await listAllBackups();return {branding:{name:readSetting('app_name','Lunaria'),background:readSetting('app_background',''),icon:readSetting('app_icon','')},protection:{antiRaid:readSetting('anti_raid','true')==='true',antiBot:readSetting('anti_bot','true')==='true',joinLimit:Number(readSetting('raid_join_limit','8'))||8,windowSeconds:Number(readSetting('raid_window_seconds','20'))||20},backups,intervalHours:Number(readSetting('backup_interval_hours','6'))||6,storage:remoteBackupReady?'supabase':'unavailable'};});
 route('put','/owner/console',(req,user)=>{ownerOnly(user);const b=req.body||{},brand=b.branding||{},p=b.protection||{};const name=String(brand.name||'Lunaria').trim().slice(0,32);if(!name)fail('Nom invalide.');
   const image=v=>{if(!v)return '';if(typeof v!=='string'||v.length>3800000||!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(v))fail('Image invalide ou trop volumineuse.');return v;};

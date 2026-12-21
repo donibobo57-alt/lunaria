@@ -199,6 +199,7 @@ async function botsPage() {
     <div class="bot-slot-head"><span class="badge">Emplacement ${b.slot}</span><span class="status ${b.online?'online':'offline'}">${b.online?'Connecté':'Non connecté'}</span></div>
     ${b.online ? `<div class="bot-profile"><img class="avatar small" src="${esc(b.avatar)}" alt=""><div><h3>${esc(b.tag)}</h3><p>ID : ${esc(b.id)} · Serveurs : ${b.servers}</p><p id="botUptime${b.slot}">Connecté depuis ${formatBotUptime(b.uptimeMs)}</p><small>Depuis : ${b.connectedSince?new Date(b.connectedSince).toLocaleString():'—'}</small></div></div>
       <button onclick="showBotScripts(${b.slot})">Choisir les scripts</button>
+      <button class="ghost" onclick="restartBot(${b.slot})">↻ Redémarrer le bot</button>
       <button class="ghost" onclick="removeBot(${b.slot})">Supprimer ce bot</button>`
       : `<h3>Ajouter un bot à cet emplacement</h3><label>Jeton du bot Discord<input id="botToken${b.slot}" type="password" autocomplete="off" placeholder="Jeton du bot (stocké chiffré)"></label>
       <button onclick="connectBot(${b.slot})">Connecter ce bot</button>`}
@@ -213,6 +214,10 @@ async function connectBot(slot) {
   say('Bot connecté à l’emplacement '+slot);
   await botsPage();
 }
+async function restartBot(slot) {
+  try { const result=await api('/bots/'+slot+'/restart',{}); say('Bot redémarré : '+(result.tag||'connexion en cours')); await botsPage(); }
+  catch(error) { say(error.message||'Impossible de redémarrer le bot.'); }
+}
 async function removeBot(slot) {
   if(!confirm('Supprimer ce bot et ses associations de scripts ?')) return;
   await api('/bots/'+slot,null,'DELETE');
@@ -221,7 +226,7 @@ async function removeBot(slot) {
 }
 let editingCustomScriptId=null;
 function customScriptTemplate() {
-  return 'module.exports = {\n  "commands": [\n    { "name": "ping", "reply": "Pong !" },\n    { "name": "salut", "reply": "Salut ! Bienvenue sur le serveur." }\n  ]\n};';
+  return 'module.exports = {\n  "commands": [\n    { "name": "ping", "description": "Vérifie que le bot répond", "prefix": "!", "reply": "Pong !" },\n    { "name": "salut", "description": "Salue les membres", "prefix": "?", "reply": "Salut ! Bienvenue sur le serveur." }\n  ]\n};';
 }
 async function showCustomBotScripts(slot,terminal='') {
   editingCustomScriptId=null;
@@ -229,7 +234,7 @@ async function showCustomBotScripts(slot,terminal='') {
   const bot=slots.find(x=>x.slot===slot);
   $('view').innerHTML=`<section><button class="ghost" onclick="show('Bots')">← Mes bots</button><h2>Scripts JavaScript</h2><p>Bot sélectionné : <strong>${esc(bot?.tag||('Emplacement '+slot))}</strong> · ${bot?.online?'Connecté':'Hors ligne'}</p><p>Limite : 10 000 caractères pour un script associé à un bot (usage privé).</p></section>`+
   (list.map(s=>`<section class="custom-script-card"><div class="bot-slot-head"><strong>${esc(s.title)}</strong><span class="badge">${s.commandCount} commandes</span></div><p>${s.charCount} caractères · ${s.enabled?'Activé':'Désactivé'}</p><button onclick="editCustomBotScript(${slot},${s.id})">Modifier</button><button class="ghost" onclick="deleteCustomBotScript(${slot},${s.id})">Supprimer</button></section>`).join('')||'<section>Aucun script JavaScript associé à ce bot.</section>')+
-  `<section><h3 id="customScriptTitle">Créer un script</h3><label>Nom du script<input id="customScriptName" maxlength="60" placeholder="Ex. Commandes de bienvenue"></label><label>Code JavaScript<textarea id="customJsCode" rows="13" spellcheck="false"></textarea></label><p>Format JavaScript Lunaria : <code>module.exports = {"commands":[{"name":"ping","reply":"Pong !"}]};</code>. Le JavaScript libre n’est pas exécuté dans le serveur partagé.</p><button class="ghost" onclick="checkCustomBotScript(${slot})">Vérifier le code</button><button onclick="saveCustomBotScript(${slot})">Enregistrer et associer au bot</button><div id="customTerminal" class="custom-terminal" role="status">${esc(terminal||'En attente de vérification…')}</div></section>`;
+  `<section><h3 id="customScriptTitle">Créer un script</h3><label>Nom du script<input id="customScriptName" maxlength="60" placeholder="Ex. Commandes de bienvenue"></label><label>Code JavaScript<textarea id="customJsCode" rows="13" spellcheck="false"></textarea></label><p>Format JavaScript Lunaria : chaque commande peut utiliser "prefix":"!" ( !ping ), "prefix":"?" ( ?ping ), "prefix":"none" ( ping ) ou "prefix":"slash" ( /ping ). Le code arbitraire n’est jamais exécuté sur le serveur partagé.</p><button class="ghost" onclick="checkCustomBotScript(${slot})">Vérifier le code</button><button onclick="saveCustomBotScript(${slot})">Enregistrer et associer au bot</button><div id="customTerminal" class="custom-terminal" role="status">${esc(terminal||'En attente de vérification…')}</div></section>`;
   $('customJsCode').value=customScriptTemplate();
 }
 async function checkCustomBotScript(slot) {
@@ -281,7 +286,7 @@ async function toggleBotScript(slot,id,installed) {
 
 let githubRepoState = null;
 async function githubPage() {
-  $('view').innerHTML = `<section><h2>Dépôts GitHub</h2><p>Explore les dépôts publics et consulte leurs fichiers. Les dépôts privés nécessiteront une connexion GitHub sécurisée dans une prochaine étape.</p><label>URL ou nom du dépôt<input id="ghRepo" placeholder="ex. octocat/Hello-World"></label><button onclick="openGithubRepo()">Ouvrir le dépôt</button></section><div id="githubBrowser"></div>`;
+  $('view').innerHTML = `<section><h2>Dépôts GitHub</h2><p>Explore les dépôts publics et consulte leurs fichiers. Les dépôts privés nécessiteront une connexion GitHub sécurisée dans une prochaine étape.</p><label>URL ou nom du dépôt<input id="ghRepo" placeholder="ex. octocat/Hello-World"></label><button onclick="openGithubRepo()">Ouvrir le dépôt</button></section><div id="githubBrowser"></div><div class="github-import-panel"><label>Associer au bot<select id="githubTargetBot"><option value="1">Bot 1</option><option value="2">Bot 2</option><option value="3">Bot 3</option></select></label><button onclick="importGithubCommands()">Importer comme commandes slash</button><p>Importe uniquement les fichiers JavaScript/JSON contenant des commandes Lunaria déclaratives. Le code arbitraire du dépôt n’est jamais exécuté.</p></div>`;
 }
 async function openGithubRepo(path = '') {
   const input=$('ghRepo');
@@ -295,12 +300,19 @@ async function openGithubRepo(path = '') {
   const crumbs=path ? path.split('/') : [];
   $('githubBrowser').innerHTML=`<section><h3>${esc(meta.name)}</h3><p>${esc(meta.description)}<br>Branche : ${esc(meta.defaultBranch)} · ⭐ ${meta.stars}</p><a href="${esc(meta.htmlUrl)}" target="_blank" rel="noopener">Ouvrir sur GitHub</a><p><button class="ghost" onclick="openGithubRepo('')">Racine</button>${crumbs.map((part,i)=>'<button class="ghost" onclick="openGithubRepo(\''+esc(crumbs.slice(0,i+1).join('/'))+'\')">'+esc(part)+'</button>').join('')}</p>${listing.items.map(item=>{const safePath=encodeURIComponent(item.path).replace(/'/g,'%27');return `<div class="github-file-row"><span>${item.type==='dir'?'📁':'📄'} ${esc(item.name)}</span><button onclick="${item.type==='dir' ? "openGithubRepo(decodeURIComponent('"+safePath+"'))" : "readGithubFile(decodeURIComponent('"+safePath+"'))"}">${item.type==='dir'?'Ouvrir':'Lire'}</button></div>`;}).join('') || '<p>Dossier vide.</p>'}</section><section id="githubFilePreview"><p>Sélectionne un fichier pour le lire.</p></section>`;
 }
+async function importGithubCommands(){
+ if(!githubRepoState)return say('Ouvre d’abord un dépôt GitHub.');
+ const slot=Number($('githubTargetBot').value);
+ if(!confirm('Importer les commandes compatibles du dépôt '+githubRepoState.owner+'/'+githubRepoState.name+' vers le bot '+slot+' ?'))return;
+ if(!confirm('Confirmation finale : Lunaria va lire les fichiers du dépôt, convertir les commandes compatibles en commandes slash et les associer à ce bot. Continuer ?'))return;
+ try{const result=await api('/bots/'+slot+'/import-github',{owner:githubRepoState.owner,repo:githubRepoState.name,branch:githubRepoState.branch},'POST');say(result.commandCount+' commande(s) importée(s). '+result.filesSkipped+' fichier(s) ignoré(s).');await showCustomBotScripts(slot,'Import GitHub terminé. '+result.commandCount+' commande(s) slash prêtes.');}catch(e){say(e.message||'Import GitHub impossible.');}
+}
 async function readGithubFile(path) {
   if(!githubRepoState) return;
   const {owner,name,branch}=githubRepoState;
   const file=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/read?ref='+encodeURIComponent(branch)+'&path='+encodeURIComponent(path));
   const target=$('githubFilePreview');
-  if(target) target.innerHTML='<h3>'+esc(file.path)+'</h3><pre>'+esc(file.content)+'</pre><p>Lecture seule : le code importé n’est jamais exécuté par Lunaria.</p>';
+  if(target) target.innerHTML='<h3>'+esc(file.path)+'</h3><pre>'+esc(file.content)+'</pre><p>Lecture seule : le code importé n’est jamais exécuté par Lunaria. Utilise « Importer comme commandes slash » pour convertir les fichiers compatibles.</p>';
 }
 
 function field(id, label, value, type = 'text') {
@@ -355,7 +367,7 @@ async function ownerConsole() {
   if(me?.role!=='owner') return say('Réservé à l’Owner.');
   try {
     const data=await api('/owner/console'); const b=data.branding||{}, p=data.protection||{};
-    $('view').innerHTML='<section class="settings-hero"><span class="badge">OWNER</span><h2>Centre de contrôle</h2><p>Personnalise Lunaria, surveille les protections et gère les sauvegardes sans manipuler de fichiers.</p></section>' +
+    $('view').innerHTML='<section class="settings-hero"><span class="badge">OWNER</span><h2>Centre de contrôle</h2><p>Personnalise Lunaria, surveille les protections et gère les sauvegardes sans manipuler de fichiers.</p></section>'+`<div class="owner-control-tabs"><button onclick="ownerPublications()">Publications</button><button onclick="ownerSystemControls()">Mode application</button><button onclick="ownerBotControls()">Bots & tokens</button></div>` +
       '<section class="settings-section"><div class="settings-heading"><span class="settings-icon">✦</span><div><h2>Identité visuelle</h2><p>Fond et icône de l’application.</p></div></div>' +
       '<label>Nom de l’application<input id="ownerAppName" maxlength="32" value="'+esc(b.name||'Lunaria')+'"></label>' +
       '<label>Icône de l’application<input id="ownerIconFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewOwnerImage(\'ownerIconFile\',\'ownerIconPreview\')"></label><img id="ownerIconPreview" class="owner-image-preview" src="'+esc(b.icon||'/branding/icon')+'" alt="Aperçu de l’icône">' +
@@ -374,6 +386,21 @@ async function ownerConsole() {
       '<section class="settings-footer"><button class="ghost" onclick="show(\'Paramètres\')">Retour aux paramètres</button></section>';
   } catch(e) { say(e.message||'Impossible de charger le centre Owner.'); }
 }
+async function ownerPublications(){
+ if(me?.role!=='owner')return say('Réservé à l’Owner.');
+ try{const rows=await api('/owner/publications');$('view').innerHTML='<section><button class="ghost" onclick="ownerConsole()">← Centre Owner</button><h2>Publications publiques</h2><p>Valide ou retire les scripts proposés à la communauté.</p></section>'+rows.map(s=>'<section><div class="bot-slot-head"><strong>'+esc(s.title)+'</strong><span class="badge">'+(s.approved?'Publié':'En attente')+'</span></div><p>'+esc(s.description)+' · '+esc(s.author)+'</p><button onclick="ownerSetPublication('+s.id+',true)">Approuver</button><button class="ghost" onclick="ownerSetPublication('+s.id+',false)">Retirer / refuser</button></section>').join('')||'<section>Aucune publication.</section>';}catch(e){say(e.message);}
+}
+async function ownerSetPublication(id,approved){try{await api('/owner/publications/'+id,{approved},'PUT');await ownerPublications();say(approved?'Publication approuvée.':'Publication retirée.');}catch(e){say(e.message);}}
+async function ownerSystemControls(){
+ if(me?.role!=='owner')return say('Réservé à l’Owner.');
+ try{const d=await api('/owner/system-controls');$('view').innerHTML='<section><button class="ghost" onclick="ownerConsole()">← Centre Owner</button><h2>Mode de l’application</h2><p>Active le mode maintenance global. Les comptes classiques sont temporairement bloqués ; le compte Owner conserve l’accès pour rétablir le service.</p><label class="owner-toggle"><input id="ownerLockApp" type="checkbox" '+(d.lockApp?'checked':'')+'> Activer le mode maintenance (seul l’Owner peut accéder à Lunaria)</label><button class="auth-primary" onclick="saveOwnerSystemControls()">Enregistrer le mode</button></section>';}catch(e){say(e.message);}
+}
+async function ownerBotControls(){
+ if(me?.role!=='owner')return say('Réservé à l’Owner.');
+ try{const d=await api('/owner/system-controls');$('view').innerHTML='<section><button class="ghost" onclick="ownerConsole()">← Centre Owner</button><h2>Gestion des bots et tokens</h2><p>Contrôle les connexions sans supprimer les tokens déjà enregistrés.</p><label class="owner-toggle"><input id="ownerLockTokens" type="checkbox" '+(d.lockTokens?'checked':'')+'> Bloquer l’ajout ou le remplacement de tokens</label><label class="owner-toggle"><input id="ownerLockBots" type="checkbox" '+(d.lockBots?'checked':'')+'> Désactiver les bots connectés et bloquer leur démarrage</label><button class="auth-primary" onclick="saveOwnerBotControls()">Enregistrer les contrôles</button><p class="settings-note">Le verrouillage des bots les déconnecte sans effacer leurs configurations.</p></section>';}catch(e){say(e.message);}
+}
+async function saveOwnerSystemControls(){try{const current=await api('/owner/system-controls');await api('/owner/system-controls',{lockApp:$('ownerLockApp').checked,lockTokens:current.lockTokens,lockBots:current.lockBots},'PUT');say('Mode de publication enregistré.');await ownerSystemControls();}catch(e){say(e.message);}}
+async function saveOwnerBotControls(){try{const current=await api('/owner/system-controls');await api('/owner/system-controls',{lockApp:current.lockApp,lockTokens:$('ownerLockTokens').checked,lockBots:$('ownerLockBots').checked},'PUT');say('Contrôles des bots enregistrés.');await ownerBotControls();}catch(e){say(e.message);}}
 async function previewOwnerImage(inputId,previewId) { try { const data=await readProfileImage(inputId,previewId==='ownerBackgroundPreview'?1600:512,previewId==='ownerBackgroundPreview'?1000:512); if(data){$(previewId).src=data;$(previewId).hidden=false;} } catch(e){say(e.message);} }
 async function saveOwnerAppearance() {
   try { const current=await api('/owner/console'); const icon=await readProfileImage('ownerIconFile',512,512); const background=await readProfileImage('ownerBackgroundFile',1600,1000);
@@ -506,7 +533,7 @@ async function creatorProfile(id) {
  const data=await api('/creators/'+id),c=data.creator;
  const profileStars=Array.from({length:5},(_,i)=>'<button class="star-button" onclick="rateCreator('+id+','+(i+1)+')">'+(i<Number(c.myProfileRating||0)?'★':'☆')+'</button>').join('');
  $('view').innerHTML='<section><button class="ghost" onclick="show(\'Créateurs\')">← Tous les créateurs</button>'+(c.banner?'<img class="creator-banner" src="'+esc(c.banner)+'">':'')+'<div class="creator-heading">'+(c.avatar?'<img class="creator-avatar creator-avatar-large" src="'+esc(c.avatar)+'">':'<div class="creator-avatar creator-avatar-large creator-placeholder">✦</div>')+'<div><h2>'+esc(c.name)+'</h2><small>@'+esc(c.handle||c.name)+'</small></div></div><p>'+esc(c.bio||'Aucune bio renseignée.')+'</p><div class="creator-meta">★ '+Number(c.profileRating||0).toFixed(1)+' / 5 · '+c.profileRatingCount+' avis</div><h3>Noter ce profil</h3><div class="star-rating">'+(c.id===me.id?'Ton propre profil':profileStars)+'</div><small>Une note par compte, modifiable à tout moment. Aucun ajout en ami.</small></section><section><h3>Ses scripts publics</h3>'+
- data.scripts.map(s=>'<article class="creator-script"><h4>'+esc(s.content.icon||'✨')+' '+esc(s.title)+'</h4><p>'+esc(s.description)+'</p><div class="creator-meta">★ '+Number(s.rating||0).toFixed(1)+' / 5 · '+s.ratingCount+' avis</div><div class="star-rating">'+(c.id===me.id?'':Array.from({length:5},(_,i)=>'<button class="star-button" onclick="rateScript('+s.id+','+(i+1)+','+id+')">'+(i<Number(s.myRating||0)?'★':'☆')+'</button>').join(''))+'</div><details><summary>Voir les commandes</summary>'+(s.content.commands||[]).map(cmd=>'<p><strong>!'+esc(cmd.name)+'</strong> — '+esc(cmd.description||'')+'</p>').join('')+'</details></article>').join('')+'</section>';
+ data.scripts.map(s=>'<article class="creator-script"><h4>'+esc(s.content.icon||'✨')+' '+esc(s.title)+'</h4><p>'+esc(s.description)+'</p><div class="creator-meta">★ '+Number(s.rating||0).toFixed(1)+' / 5 · '+s.ratingCount+' avis</div><div class="star-rating">'+(c.id===me.id?'':Array.from({length:5},(_,i)=>'<button class="star-button" onclick="rateScript('+s.id+','+(i+1)+','+id+')">'+(i<Number(s.myRating||0)?'★':'☆')+'</button>').join(''))+'</div><details><summary>Voir les commandes</summary>'+(s.content.commands||[]).map(cmd=>'<p><strong>/'+esc(cmd.name)+'</strong> — '+esc(cmd.description||'')+'</p>').join('')+'</details></article>').join('')+'</section>';
 }
 async function rateCreator(id,rating) { await api('/creators/'+id+'/rating',{rating}); say('Note du profil enregistrée.'); await creatorProfile(id); }
 async function rateScript(id,rating,creatorId) { await api('/scripts/'+id+'/rating',{rating}); say('Note du script enregistrée.'); await creatorProfile(creatorId); }
@@ -516,7 +543,7 @@ async function shop(type) {
   $('view').innerHTML=`<section><h2>${type==='protect'?'Protection':'Bibliothèque de scripts'}</h2><p>Crée tes propres packs, modifie-les et garde-les privés ou propose-les à la communauté. Jusqu’à 100 commandes par script · 15 000 caractères pour la communauté · 10 000 en privé.</p>
     <button class="${type==='bot'?'':'ghost'}" onclick="show('Scripts')">Communauté</button><button class="${type==='protect'?'':'ghost'}" onclick="show('Protection')">Protection</button></section>`+
   (list.map(s=>`<section><div class="bot-slot-head"><span class="badge">${esc(s.content.category||s.type)}${s.title==='Lunaria Protect' && !(s.content.commands||[]).length?' · Protections configurables': ' · '+(s.content.commands?.length||0)+'/100'}</span><span>${s.visibility==='private'?'Privé':s.approved?'Communauté':'En attente'}</span></div><h3>${esc(s.content.icon||'✨')} ${esc(s.title)}</h3><p>${esc(s.description)}<br>Par <button class="text-link" onclick="creatorProfile(${s.authorId})">${esc(s.author)}</button></p><div class="creator-meta">★ ${Number(s.rating||0).toFixed(1)} / 5 · ${s.ratingCount} avis</div>${s.authorId!==me.id&&s.visibility==='community'&&s.approved?'<div class="star-rating">'+Array.from({length:5},(_,i)=>'<button class="star-button" onclick="rateScript('+s.id+','+(i+1)+','+s.authorId+')">'+(i<Number(s.myRating||0)?'★':'☆')+'</button>').join('')+'</div>':''}
-    <details><summary>Afficher les commandes et descriptions</summary>${(s.content.commands||[]).map(c=>`<details class="command-detail"><summary>!${esc(c.name)} — ${esc(c.description||'Sans description')}</summary><p>${esc(c.question||'')}</p><p><strong>Réponse :</strong> ${esc(c.reply)}</p></details>`).join('')||'<p>Aucune commande dans ce pack.</p>'}<details><summary>Options de protection</summary><pre>${esc(JSON.stringify({antiLink:s.content.antiLink,antiSpam:s.content.antiSpam,badWords:s.content.badWords},null,2))}</pre></details></details>
+    <details><summary>Afficher les commandes et descriptions</summary>${(s.content.commands||[]).map(c=>`<details class="command-detail"><summary>/${esc(c.name)} — ${esc(c.description||'Sans description')}</summary><p>${esc(c.question||'')}</p><p><strong>Réponse :</strong> ${esc(c.reply)}</p></details>`).join('')||'<p>Aucune commande dans ce pack.</p>'}<details><summary>Options de protection</summary><pre>${esc(JSON.stringify({antiLink:s.content.antiLink,antiSpam:s.content.antiSpam,badWords:s.content.badWords},null,2))}</pre></details></details>
     ${s.author===me.name?'<button onclick="editScript('+s.id+')">Modifier</button><button class="ghost" onclick="deleteScript('+s.id+')">Supprimer</button>':''}
     ${s.approved?'<button onclick="show(\'Bots\')">Associer à un bot</button>':''}
     ${staff&&!s.approved?'<button class="ok" onclick="review('+s.id+',true)">Approuver</button><button class="ghost" onclick="review('+s.id+',false)">Refuser</button>':''}

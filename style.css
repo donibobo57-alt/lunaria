@@ -240,3 +240,5 @@ nav button:focus-visible{outline-offset:-2px}
 #customJsCode{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;min-height:240px;line-height:1.55;white-space:pre}
 
 .script-character-count{font-size:13px;font-weight:800;color:#64748b;text-align:right;margin-top:8px}.script-character-count.over-limit{color:#b42318}
+
+.owner-control-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 18px}.owner-control-tabs button{border-radius:14px;background:#eeeaf5;color:#383347;padding:12px 8px;font-weight:700}@media(max-width:520px){.owner-control-tabs{grid-template-columns:1fr;}}

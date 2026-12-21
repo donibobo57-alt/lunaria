@@ -60,9 +60,10 @@ function parseLunariaJavaScript(source,user) {
   const commands=config.commands.map((item,index)=>{
     const name=String(item?.name||'').toLowerCase(), reply=String(item?.reply||'');
     if(!/^[a-z0-9_-]{1,30}$/.test(name)) throw new Error('Commande '+(index+1)+' : nom invalide.');
-    if(seen.has(name)) throw new Error('Commande en double : !'+name);
-    if(!reply.trim() || reply.length>1500) throw new Error('Commande !'+name+' : réponse obligatoire, 1 500 caractères maximum.');
-    seen.add(name); return {name,reply,description:String(item?.description||'').slice(0,240)};
+    if(seen.has(name)) throw new Error('Commande en double : /'+name);
+    if(!reply.trim() || reply.length>1500) throw new Error('Commande /'+name+' : réponse obligatoire, 1 500 caractères maximum.');
+    const prefix=String(item?.prefix||'!'); if(!['!','?','none','slash'].includes(prefix)) throw new Error('Commande /'+name+' : préfixe invalide (!, ?, none ou slash).');
+    seen.add(name); return {name,reply,prefix,description:String(item?.description||'').slice(0,240)};
   });
   return {commands,size,limit};
 }
@@ -81,6 +82,7 @@ function stop(userId, slot) {
 }
 async function start(userId, slot, encrypted) {
   stop(userId, slot);
+  if(db.prepare("SELECT value FROM settings WHERE key='bots_locked'").get()?.value==='true') throw new Error('Les bots sont temporairement désactivés par l’Owner.');
   const client = new Client({ intents: [I.Guilds, I.GuildMembers, I.GuildMessages, I.MessageContent], allowedMentions: { parse: [] } });
   const recent = new Map();
   const markConnected = () => {
@@ -88,7 +90,29 @@ async function start(userId, slot, encrypted) {
     connectedAt.set(botKey(userId,slot),startedAt);
     db.prepare('UPDATE bot_slots SET connected_at=? WHERE user_id=? AND slot=?').run(startedAt,userId,slot);
   };
-  client.once('ready', markConnected);
+  async function syncSlashCommands() {
+    try {
+      const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json).filter(c=>c.prefix==='slash');}catch{return [];}});
+      const installed=db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot).flatMap(row=>{try{return clean(JSON.parse(row.content)).commands;}catch{return [];}});
+      const unique=new Map(); for(const command of [...custom,...installed]) if(command.name&&!unique.has(command.name)) unique.set(command.name,command);
+      await client.application.commands.set([...unique.values()].slice(0,100).map(command=>({name:command.name,description:String(command.description||('Commande '+command.name)).slice(0,100).trim()||('Commande '+command.name),type:1})));
+      console.log('[Lunaria] '+unique.size+' commande(s) slash synchronisée(s) pour '+client.user.tag+' ('+userId+':'+slot+').');
+    } catch(error) { console.error('[Lunaria] Synchronisation des commandes slash impossible pour '+userId+':'+slot+':',error.message); }
+  }
+  client.once('ready', () => { markConnected(); syncSlashCommands(); });
+  client.on('interactionCreate', async interaction => {
+    if(!interaction.isChatInputCommand()) return;
+    try {
+      const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json).filter(c=>c.prefix==='slash');}catch{return [];}});
+      const installed=db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot).flatMap(row=>{try{return clean(JSON.parse(row.content)).commands;}catch{return [];}});
+      const command=[...custom,...installed].find(item=>item.name===interaction.commandName);
+      if(!command) return interaction.reply({content:'Cette commande n’est plus disponible.',ephemeral:true});
+      await interaction.reply({content:String(command.reply||'Commande exécutée.'),allowedMentions:{parse:[]}});
+    } catch(error) {
+      console.error('[Lunaria] Erreur commande slash '+interaction.commandName+':',error.stack||error.message);
+      if(!interaction.replied&&!interaction.deferred) await interaction.reply({content:'Une erreur est survenue pendant cette commande.',ephemeral:true}).catch(()=>{});
+    }
+  });
   client.on('shardReady', markConnected);
   client.on('shardDisconnect', () => {
     connectedAt.delete(botKey(userId,slot));
@@ -153,8 +177,7 @@ async function start(userId, slot, encrypted) {
       if (blocked) { await m.delete().catch(error => console.warn('[Lunaria] Suppression impossible:',error.message)); return; }
       const customCommands=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot)
         .flatMap(row=>{try{return JSON.parse(row.commands_json);}catch(error){console.error('[Lunaria] Commandes JS enregistrées invalides:',error.message);return [];}});
-      const command = customCommands.find(c=>commandText===String(c.name||'').toLowerCase()) ||
-        scripts.flatMap(s => s.commands||[]).find(c => commandText === String(c.name||'').toLowerCase());
+      const command = customCommands.find(c=>{const name=String(c.name||'').toLowerCase();if(c.prefix==='slash')return false;if(c.prefix==='none')return text===name;if(c.prefix==='?')return text.startsWith('?'+name);return text.startsWith('!'+name);});
       if (command) {
         await m.reply({content:String(command.reply||''),allowedMentions:{parse:[]}})
           .catch(error=>console.error('[Lunaria] Réponse de commande impossible ('+command.name+'):',error.message));
@@ -257,6 +280,10 @@ function seedDefaultScripts() {
 
 function registerRoutes(app, route) {
   seedDefaultScripts();
+  async function restartForScriptChange(userId,slot) {
+    const saved=db.prepare('SELECT token FROM bot_slots WHERE user_id=? AND slot=?').get(userId,slot);
+    if(saved?.token) { try { await start(userId,slot,saved.token); } catch(error) { console.error('[Lunaria] Redémarrage après modification du script impossible:',error.message); } }
+  }
   route('get', '/bots', (req, user) => [1,2,3].map(slot => getProfile(user.id, slot)));
   route('get', '/bots/:slot/custom-scripts', (req,user) => {
     const slot=Number(req.params.slot); if(![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
@@ -267,13 +294,58 @@ function registerRoutes(app, route) {
     const checked=parseLunariaJavaScript(req.body?.source,user), bot=getProfile(user.id,slot);
     return {ok:true,commandCount:checked.commands.length,charCount:checked.size,limit:checked.limit,botName:bot.tag||('Emplacement '+slot),online:bot.online};
   });
+  route('post','/bots/:slot/import-github',async(req,user)=>{
+    const slot=Number(req.params.slot),body=req.body||{};
+    if(![1,2,3].includes(slot))throw new Error('Emplacement invalide.');
+    if(!db.prepare('SELECT 1 FROM bot_slots WHERE user_id=? AND slot=?').get(user.id,slot))throw new Error('Connecte d’abord un bot à cet emplacement.');
+    const owner=String(body.owner||'').trim(),repo=String(body.repo||'').trim(),branch=String(body.branch||'').trim();
+    if(!/^[A-Za-z0-9_.-]{1,100}$/.test(owner)||!/^[A-Za-z0-9_.-]{1,100}$/.test(repo)||!/^[A-Za-z0-9_.-]{1,100}$/.test(branch))throw new Error('Dépôt GitHub invalide.');
+    const headers={Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'Lunaria-App'};
+    const treeResponse=await fetch('https://api.github.com/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repo)+'/git/trees/'+encodeURIComponent(branch)+'?recursive=1',{headers,signal:AbortSignal.timeout(15000)});
+    if(!treeResponse.ok)throw new Error('Impossible de lire le dépôt GitHub ('+treeResponse.status+').');
+    const tree=await treeResponse.json(); if(tree.truncated)throw new Error('Dépôt trop volumineux : GitHub a tronqué la liste des fichiers.');
+    const candidates=(tree.tree||[]).filter(f=>f.type==='blob'&&/\.(?:js|json)$/i.test(f.path)&&f.size<=100000).slice(0,60);
+    const commands=[],sources=[],skipped=[];
+    for(const file of candidates){
+      const response=await fetch('https://api.github.com/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repo)+'/git/blobs/'+encodeURIComponent(file.sha),{headers,signal:AbortSignal.timeout(10000)});
+      if(!response.ok){skipped.push(file.path);continue;}
+      const blob=await response.json(); let source;
+      try{source=Buffer.from(blob.content.replace(/\s/g,''),'base64').toString('utf8');}catch{skipped.push(file.path);continue;}
+      let config=null;
+      try{
+        if(file.path.toLowerCase().endsWith('.json'))config=JSON.parse(source);
+        else if(/^\s*module\.exports\s*=/.test(source)){
+          const literal=source.replace(/^\s*module\.exports\s*=\s*/,'').trim().replace(/;\s*$/,'');
+          config=JSON.parse(literal);
+        }
+      }catch{skipped.push(file.path);continue;}
+      if(config&&Array.isArray(config.commands)){
+        for(const command of config.commands){
+          const name=String(command?.name||'').toLowerCase(),reply=String(command?.reply||'');
+          if(/^[a-z0-9_-]{1,30}$/.test(name)&&reply.trim()&&reply.length<=1500&&!commands.some(c=>c.name===name))
+            commands.push({name,reply,description:String(command.description||'Commande importée depuis GitHub').slice(0,240)});
+        }
+        sources.push(file.path);
+      }else skipped.push(file.path);
+      if(commands.length>=100)break;
+    }
+    if(!commands.length)throw new Error('Aucune commande Lunaria compatible trouvée. Le dépôt doit contenir un fichier JSON ou JavaScript avec module.exports = {"commands":[{"name":"ping","reply":"Pong !"}]}. Le code JavaScript arbitraire n’est jamais exécuté.');
+    const source='module.exports = '+JSON.stringify({commands},null,2)+';';
+    const checked=parseLunariaJavaScript(source,user);
+    const title=('GitHub · '+owner+'/'+repo).slice(0,60),now=Date.now();
+    const result=db.prepare('INSERT INTO bot_custom_scripts(user_id,slot,title,source,commands_json,enabled,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)').run(user.id,slot,title,source,JSON.stringify(checked.commands),now,now);
+    await restartForScriptChange(user.id,slot);
+    return {ok:true,id:Number(result.lastInsertRowid),commandCount:commands.length,filesImported:sources,filesSkipped:skipped.length,status:'Import terminé et commandes slash synchronisées.'};
+  });
   route('post', '/bots/:slot/custom-scripts', (req,user) => {
     const slot=Number(req.params.slot), body=req.body||{};
     if(![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
+    if(db.prepare("SELECT value FROM settings WHERE key='tokens_locked'").get()?.value==='true') throw new Error('L’ajout de nouveaux tokens est temporairement verrouillé par l’Owner.');
     if(!db.prepare('SELECT 1 FROM bot_slots WHERE user_id=? AND slot=?').get(user.id,slot)) throw new Error('Connecte d’abord un bot à cet emplacement.');
     const title=String(body.title||'').trim().slice(0,60); if(!title) throw new Error('Donne un nom à ton script.');
     const checked=parseLunariaJavaScript(body.source,user), now=Date.now();
     const result=db.prepare('INSERT INTO bot_custom_scripts(user_id,slot,title,source,commands_json,enabled,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)').run(user.id,slot,title,body.source,JSON.stringify(checked.commands),now,now);
+    await restartForScriptChange(user.id,slot);
     const bot=getProfile(user.id,slot);
     return {id:Number(result.lastInsertRowid),title,commandCount:checked.commands.length,charCount:checked.size,limit:checked.limit,online:bot.online,status:bot.online?'BOT READY — '+bot.tag:'SCRIPT VALIDÉ — bot hors ligne, reconnecte-le pour tester'};
   });
@@ -284,17 +356,20 @@ function registerRoutes(app, route) {
     const title=String(body.title||'').trim().slice(0,60); if(!title) throw new Error('Donne un nom à ton script.');
     const checked=parseLunariaJavaScript(body.source,user);
     db.prepare('UPDATE bot_custom_scripts SET title=?,source=?,commands_json=?,updated_at=? WHERE id=? AND user_id=? AND slot=?').run(title,body.source,JSON.stringify(checked.commands),Date.now(),id,user.id,slot);
+    await restartForScriptChange(user.id,slot);
     const bot=getProfile(user.id,slot);
     return {id,title,commandCount:checked.commands.length,charCount:checked.size,limit:checked.limit,online:bot.online,status:bot.online?'BOT READY — '+bot.tag:'SCRIPT VALIDÉ — bot hors ligne, reconnecte-le pour tester'};
   });
   route('delete', '/bots/:slot/custom-scripts/:id', (req,user) => {
     const slot=Number(req.params.slot); if(![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
     db.prepare('DELETE FROM bot_custom_scripts WHERE id=? AND user_id=? AND slot=?').run(Number(req.params.id),user.id,slot);
+    await restartForScriptChange(user.id,slot);
   });
 
   route('post', '/bots/:slot', async (req, user) => {
     const slot = Number(req.params.slot);
     if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
+    if(db.prepare("SELECT value FROM settings WHERE key='tokens_locked'").get()?.value==='true') throw new Error('L’ajout de nouveaux tokens est temporairement verrouillé par l’Owner.');
     const raw = String(req.body?.token || '').trim();
     if (!raw || raw.length > 200) throw new Error('Token du bot manquant ou invalide');
     const encrypted = encrypt(raw);
@@ -304,6 +379,15 @@ function registerRoutes(app, route) {
       .run(user.id, slot, encrypted, Date.now(), connectedAt.get(botKey(user.id,slot)) || null);
     if (slot === 1) db.prepare('UPDATE users SET token=NULL WHERE id=?').run(user.id);
     return getProfile(user.id, slot);
+  });
+  route('post', '/bots/:slot/restart', async (req,user) => {
+    const slot=Number(req.params.slot);
+    if(![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
+    const saved=db.prepare('SELECT token FROM bot_slots WHERE user_id=? AND slot=?').get(user.id,slot);
+    if(!saved?.token) throw new Error('Aucun bot enregistré sur cet emplacement.');
+    try { await start(user.id,slot,saved.token); }
+    catch(error) { console.error('[Lunaria] Redémarrage bot impossible:',error.message); throw new Error('Redémarrage impossible. Vérifie le token et les paramètres Discord.'); }
+    return getProfile(user.id,slot);
   });
   route('delete', '/bots/:slot', (req, user) => {
     const slot = Number(req.params.slot);
@@ -326,11 +410,13 @@ function registerRoutes(app, route) {
     if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
     if (!db.prepare("SELECT 1 FROM scripts WHERE id=? AND approved=1 AND (visibility='community' OR author_id=?)").get(id,user.id)) throw new Error('Script indisponible');
     db.prepare('INSERT OR IGNORE INTO bot_installs(user_id,slot,script_id) VALUES(?,?,?)').run(user.id,slot,id);
+    await restartForScriptChange(user.id,slot);
   });
   route('delete', '/bots/:slot/scripts/:id', (req, user) => {
     const slot=Number(req.params.slot);
     if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
     db.prepare('DELETE FROM bot_installs WHERE user_id=? AND slot=? AND script_id=?').run(user.id,slot,Number(req.params.id));
+    await restartForScriptChange(user.id,slot);
   });
   route('get', '/scripts', (req,user) => db.prepare(`SELECT s.*,u.id AS authorId,u.name AS author,ROUND(COALESCE((SELECT AVG(rating) FROM script_ratings WHERE script_id=s.id),0),1) AS rating,(SELECT COUNT(*) FROM script_ratings WHERE script_id=s.id) AS ratingCount,(SELECT rating FROM script_ratings WHERE script_id=s.id AND rater_id=?) AS myRating,
     EXISTS(SELECT 1 FROM installs i WHERE i.user_id=? AND i.script_id=s.id) AS installed
@@ -410,4 +496,5 @@ function reconnectStoredBots() {
   }
 }
 registerRoutes.reconnectStoredBots = reconnectStoredBots;
+registerRoutes.stop = stop;
 module.exports = registerRoutes;
