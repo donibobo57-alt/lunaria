@@ -464,7 +464,7 @@ async function saveProfile() {
       color2:me.color2||'#f4b6c8',
       background:me.background||''
     };
-    me=await api('/profile',body,'PUT');
+    me={...me,...await api('/profile',body,'PUT')};
     await profile();
     say('Profil enregistré sur ton compte.');
   } catch(error) {
@@ -529,6 +529,7 @@ async function shop(type) {
     <p id="scriptCharacterCount" class="script-character-count" aria-live="polite">0 / 10 000 caractères</p>
     <button id="scriptSaveButton" onclick="publish('${type}')">Créer le script</button><button class="ghost" onclick="resetScriptEditor('${type}')">Nouveau</button>
   </section>`;
+  updateScriptCharacterCount();
 }
 function toggleScriptSource() {
   const github=$('scriptSource').value==='github';
@@ -568,7 +569,7 @@ async function deleteScript(id) {
   await api('/scripts/'+id,null,'DELETE'); say('Script supprimé'); await show(page);
 }
 function parseScriptEditor(source) {
-  const text=String(source||'').trim().replace(/^module\\.exports\\s*=\\s*/,'').replace(/;\\s*$/,'');
+  const text=String(source||'').trim().replace(/^module\.exports\s*=\s*/,'').replace(/;\\s*$/,'');
   return JSON.parse(text);
 }
 function updateScriptCharacterCount() {
