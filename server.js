@@ -116,17 +116,15 @@ route('post', '/register', req => {
   registrationAttempts.set(ip, [...recent, now]);
 
   const body = req.body || {};
-  const email = String(body.email || '').trim().toLowerCase();
+  const email = body.email ? String(body.email).trim().toLowerCase() : null;
   const name = String(body.name || '').trim();
   const handle = String(body.handle || '').trim().toLowerCase();
   checkName(name);
   checkHandle(handle);
   checkPassword(body.password);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) fail('Adresse email invalide.');
   if (name.toLowerCase() === 'owner') fail('Pseudo réservé.');
   if (db.prepare('SELECT 1 FROM users WHERE name=? COLLATE NOCASE').get(name)) fail('Pseudo déjà pris.');
   if (db.prepare('SELECT 1 FROM users WHERE handle=? COLLATE NOCASE').get(handle)) fail('Identifiant @ déjà utilisé.');
-  if (db.prepare('SELECT 1 FROM users WHERE email=? COLLATE NOCASE').get(email)) fail('Cette adresse email est déjà associée à un compte.');
 
   const color1 = /^#[0-9a-fA-F]{6}$/.test(body.color1) ? body.color1 : '#d9c7f5';
   const color2 = /^#[0-9a-fA-F]{6}$/.test(body.color2) ? body.color2 : '#f3c9dc';
@@ -212,9 +210,15 @@ route('post', '/friends/request', (req, user) => {
   db.prepare('INSERT INTO notifications (user_id, kind, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(target.id, 'friend', 'Nouvelle demande d’ami', user.name + ' souhaite devenir ton ami.', 'Amis', Date.now());
 });
 route('post', '/friends/:id/accept', (req, user) => {
+  const requestId = Number(req.params.id);
+  const request = db.prepare("SELECT requester_id FROM friendships WHERE id = ? AND addressee_id = ? AND status = 'pending'")
+    .get(requestId, user.id);
+  if (!request) fail('Demande introuvable');
   const result = db.prepare("UPDATE friendships SET status = 'accepted' WHERE id = ? AND addressee_id = ? AND status = 'pending'")
-    .run(Number(req.params.id), user.id);
+    .run(requestId, user.id);
   if (!result.changes) fail('Demande introuvable');
+  db.prepare('INSERT INTO notifications (user_id, kind, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(request.requester_id, 'friend', 'Demande acceptée', user.name + ' a accepté ta demande d’ami.', 'Amis', Date.now());
 });
 route('delete', '/friends/:id', (req, user) => {
   db.prepare('DELETE FROM friendships WHERE id = ? AND (requester_id = ? OR addressee_id = ?)')

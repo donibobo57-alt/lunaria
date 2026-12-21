@@ -62,7 +62,6 @@ function auth() {
 function showRegister() {
   registrationDraft=null;
   $('view').innerHTML=`<section class="auth-card"><div class="auth-emblem">♡</div><h2>Créer ton compte</h2><p>Crée ton compte directement, sans code envoyé par email.</p>
-    <label>Email<input id="regEmail" type="email" autocomplete="email" placeholder="toi@exemple.fr"></label>
     <label>Pseudo<input id="regName" maxlength="20" placeholder="3 à 20 caractères"></label>
     <label>Identifiant public @<input id="regHandle" maxlength="32" placeholder="2 à 32 caractères"></label>
     <label>Mot de passe</label><div class="password-wrap"><input id="regPassword" type="password" autocomplete="new-password" minlength="8" maxlength="200" oninput="validateRegistrationPassword()"><button class="password-toggle" type="button" onclick="togglePassword('regPassword', this)">◉</button></div>
@@ -87,7 +86,7 @@ async function beginRegistration() {
     if(!validateRegistrationPassword()) return say('Le mot de passe doit contenir 8 caractères minimum, une majuscule, un chiffre et un caractère spécial.');
     const avatar=await readProfileImage('regAvatar',480,480);
     const banner=await readProfileImage('regBanner',1280,480);
-    const payload={email:$('regEmail').value.trim(),name:$('regName').value.trim(),handle:$('regHandle').value.trim(),password,avatar,banner,bio:$('regBio').value.trim()};
+    const payload={name:$('regName').value.trim(),handle:$('regHandle').value.trim(),password,avatar,banner,bio:$('regBio').value.trim()};
     const data=await api('/register',payload);
     registrationDraft=null;
     remember(data.session);
@@ -120,16 +119,6 @@ async function previewProfileFile(inputId,previewId) {
     const data=await readProfileImage(inputId,previewId.toLowerCase().includes('banner')?1600:512,previewId.toLowerCase().includes('banner')?600:512);
     if(data) { $(previewId).src=data; $(previewId).hidden=false; say('Aperçu de l’image prêt.'); }
   } catch(error) { say(error.message); }
-}
-async function completeRegistration() {
-  try {
-    if(!registrationDraft) return showRegister();
-    const avatar=await readProfileImage('regAvatar',480,480);
-    const banner=await readProfileImage('regBanner',1280,480);
-    const payload={...registrationDraft,code:$('regCode').value.trim(),avatar,banner,bio:$('regBio').value.trim()};
-    const data=await api('/register/complete',payload);
-    registrationDraft=null; remember(data.session); await show('Profil');
-  } catch(error) { say(error.message || 'Impossible de terminer la création du compte.'); }
 }
 async function enter(kind) {
   const data = await api('/login', { name: $('n').value.trim(), password: $('p').value });
