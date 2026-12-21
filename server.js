@@ -431,7 +431,8 @@ route('put', '/role', (req, user) => {
 app.get('/health', (req, res) => {
   res.json({
     ok: true,
-    service: 'lunaria'
+    service: 'lunaria',
+    storage: process.env.DB_PATH ? 'configured' : 'default'
   });
 });
 

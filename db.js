@@ -1,8 +1,16 @@
 const Database = require('better-sqlite3');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
-const db = new Database(process.env.DB_PATH || 'lunaria.db');
+const dbPath = process.env.DB_PATH || path.join(__dirname, 'lunaria.db');
+fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+if (process.env.RENDER && !process.env.DB_PATH) {
+  console.warn('[Lunaria] DB_PATH absent : la base SQLite utilise le stockage local du service et peut ne pas survivre à un redéploiement. Configure DB_PATH sur un disque persistant Render.');
+}
+const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
+db.pragma('synchronous = FULL');
 db.pragma('foreign_keys = ON');
 
 db.exec(`

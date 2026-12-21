@@ -1,6 +1,6 @@
 'use strict';
-const CACHE_NAME = 'lunaria-shell-v4';
-const APP_SHELL = [
+const CACHE_NAME = 'lunaria-shell-v5';
+const APP_SHELL = [\n  '/assets/lunaria_icon.jpg',
   '/',
   '/index.html',
   '/style.css',
