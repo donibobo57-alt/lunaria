@@ -10,7 +10,7 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.disable('x-powered-by');
-app.use(express.json({ limit: '50kb' }));
+app.use(express.json({ limit: '6mb' }));
 
 const SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
 const sessionHash = token => crypto.createHash('sha256').update(token).digest('hex');
@@ -75,6 +75,24 @@ function checkPassword(password) {
   }
 }
 
+function checkHandle(handle) {
+  if (typeof handle !== 'string' || !/^[a-zA-Z0-9._]{2,32}$/.test(handle)) {
+    fail('Identifiant @ : 2 à 32 caractères (lettres, chiffres, point ou _).');
+  }
+}
+function checkProfileImage(value, label) {
+  if (!value) return '';
+  if (typeof value !== 'string' || value.length > 2800000) fail(label + ' trop volumineuse.');
+  if (/^https:\/\/[^\s"'()<>\\]{1,500}$/.test(value)) return value;
+  if (/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(value)) return value;
+  fail(label + ' : utilise une image JPG, PNG ou WebP.');
+}
+function emailCodeHash(email, code) {
+  const secret = process.env.EMAIL_CODE_SECRET || process.env.SECRET;
+  if (!secret) fail('La sécurité email doit être configurée sur le serveur.');
+  return crypto.createHmac('sha256', secret).update(email.toLowerCase() + ':' + code).digest('hex');
+}
+
 function samePassword(password, user) {
   if (typeof password !== 'string' || password.length > 200) {
     return false;
@@ -91,33 +109,61 @@ function samePassword(password, user) {
     crypto.timingSafeEqual(actual, expected);
 }
 
-// INSCRIPTION
-route('post', '/register', req => {
-  const { name, password } = req.body || {};
+// INSCRIPTION AVEC VÉRIFICATION EMAIL (Resend).
+route('post', '/register/start', async req => {
+  const body=req.body||{};
+  const email=String(body.email||'').trim().toLowerCase();
+  const name=String(body.name||'').trim();
+  const handle=String(body.handle||'').trim().toLowerCase();
+  checkName(name); checkHandle(handle); checkPassword(body.password);
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length>254) fail('Adresse email invalide.');
+  if(name.toLowerCase()==='owner') fail('Pseudo réservé.');
+  if(db.prepare('SELECT 1 FROM users WHERE name=? COLLATE NOCASE').get(name)) fail('Pseudo déjà pris.');
+  if(db.prepare('SELECT 1 FROM users WHERE handle=? COLLATE NOCASE').get(handle)) fail('Identifiant @ déjà utilisé.');
+  if(db.prepare('SELECT 1 FROM users WHERE email=? COLLATE NOCASE').get(email)) fail('Cette adresse email est déjà associée à un compte.');
+  const previous=db.prepare('SELECT sent_at FROM email_verifications WHERE email=?').get(email);
+  if(previous && Date.now()-previous.sent_at<60000) fail('Attends une minute avant de demander un nouveau code.');
+  if(!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) fail('Envoi email non configuré : ajoute RESEND_API_KEY et EMAIL_FROM dans Render.');
+  const code=String(crypto.randomInt(0,1000000)).padStart(6,'0');
+  const sent=await fetch('https://api.resend.com/emails',{
+    method:'POST',
+    headers:{Authorization:'Bearer '+process.env.RESEND_API_KEY,'Content-Type':'application/json'},
+    body:JSON.stringify({from:process.env.EMAIL_FROM,to:[email],subject:'Ton code de vérification Lunaria',text:'Ton code Lunaria : '+code+'\nIl expire dans 10 minutes. Ne le partage avec personne.'}),
+    signal:AbortSignal.timeout(12000)
+  });
+  if(!sent.ok) fail('Impossible d’envoyer le code email. Vérifie la configuration du service email.');
+  db.prepare('INSERT INTO email_verifications(email,code_hash,expires_at,sent_at,attempts) VALUES(?,?,?,?,0) ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash,expires_at=excluded.expires_at,sent_at=excluded.sent_at,attempts=0')
+    .run(email,emailCodeHash(email,code),Date.now()+10*60*1000,Date.now());
+  return {ok:true,email};
+}, true);
 
-  checkName(name);
-  checkPassword(password);
-
-  if (name.toLowerCase() === 'owner') {
-    fail('Pseudo réservé');
+route('post', '/register/complete', req => {
+  const body=req.body||{};
+  const email=String(body.email||'').trim().toLowerCase();
+  const code=String(body.code||'').trim();
+  const name=String(body.name||'').trim();
+  const handle=String(body.handle||'').trim().toLowerCase();
+  checkName(name); checkHandle(handle); checkPassword(body.password);
+  if(!/^\d{6}$/.test(code)) fail('Code à 6 chiffres invalide.');
+  const pending=db.prepare('SELECT * FROM email_verifications WHERE email=?').get(email);
+  if(!pending || pending.expires_at<Date.now()) fail('Code expiré. Demande un nouveau code.');
+  if(pending.attempts>=5) { db.prepare('DELETE FROM email_verifications WHERE email=?').run(email); fail('Trop de tentatives. Demande un nouveau code.'); }
+  const supplied=Buffer.from(emailCodeHash(email,code),'hex'), expected=Buffer.from(pending.code_hash,'hex');
+  if(supplied.length!==expected.length || !crypto.timingSafeEqual(supplied,expected)) {
+    db.prepare('UPDATE email_verifications SET attempts=attempts+1 WHERE email=?').run(email);
+    fail('Code incorrect.');
   }
-
-  const exists = db.prepare(
-    'SELECT 1 FROM users WHERE name = ?'
-  ).get(name);
-
-  if (exists) fail('Pseudo déjà pris');
-
-  const salt = crypto.randomBytes(16).toString('hex');
-
-  const result = db.prepare(
-    'INSERT INTO users (name, salt, hash) VALUES (?, ?, ?)'
-  ).run(
-    name,
-    salt,
-    hashPassword(password, salt)
-  );
-
+  if(db.prepare('SELECT 1 FROM users WHERE name=? COLLATE NOCASE').get(name)) fail('Pseudo déjà pris.');
+  if(db.prepare('SELECT 1 FROM users WHERE handle=? COLLATE NOCASE').get(handle)) fail('Identifiant @ déjà utilisé.');
+  if(db.prepare('SELECT 1 FROM users WHERE email=? COLLATE NOCASE').get(email)) fail('Cette adresse email est déjà utilisée.');
+  const color1=/^#[0-9a-fA-F]{6}$/.test(body.color1)?body.color1:'#d9c7f5';
+  const color2=/^#[0-9a-fA-F]{6}$/.test(body.color2)?body.color2:'#f3c9dc';
+  const avatar=checkProfileImage(body.avatar,'Photo de profil');
+  const banner=checkProfileImage(body.banner,'Bannière');
+  const salt=crypto.randomBytes(16).toString('hex');
+  const result=db.prepare('INSERT INTO users(name,handle,email,salt,hash,bio,avatar,banner,color1,color2) VALUES(?,?,?,?,?,?,?,?,?,?)')
+    .run(name,handle,email,salt,hashPassword(body.password,salt),String(body.bio||'').slice(0,190),avatar,banner,color1,color2);
+  db.prepare('DELETE FROM email_verifications WHERE email=?').run(email);
   return openSession(result.lastInsertRowid);
 }, true);
 
@@ -142,8 +188,8 @@ route('post', '/login', req => {
   }
 
   const user = db.prepare(
-    'SELECT * FROM users WHERE name = ?'
-  ).get(name);
+    'SELECT * FROM users WHERE name = ? COLLATE NOCASE OR handle = ? COLLATE NOCASE'
+  ).get(name, name);
 
   if (!user || !samePassword(password, user)) {
     attempts.set(key, [...recent, now]);
@@ -262,67 +308,18 @@ route('get', '/me', (req, user) => {
 
 // MODIFIER LE PROFIL
 route('put', '/profile', (req, user) => {
-  const body = req.body || {};
-  const profile = { ...user, ...body };
-
-  checkName(profile.name);
-
-  if (
-    profile.name.toLowerCase() === 'owner' &&
-    user.role !== 'owner'
-  ) {
-    fail('Pseudo réservé');
-  }
-
-  for (const color of [
-    profile.color1,
-    profile.color2
-  ]) {
-    if (
-      typeof color !== 'string' ||
-      !/^#[0-9a-fA-F]{6}$/.test(color)
-    ) {
-      fail('Couleur invalide');
-    }
-  }
-
-  for (const url of [
-    profile.avatar,
-    profile.banner,
-    profile.background
-  ]) {
-    if (
-      url &&
-      (
-        typeof url !== 'string' ||
-        !/^https:\/\/[^\s"'()<>\\]{1,500}$/.test(url)
-      )
-    ) {
-      fail('Les images doivent être des liens HTTPS');
-    }
-  }
-
-  const duplicate = db.prepare(
-    'SELECT 1 FROM users WHERE name = ? AND id != ?'
-  ).get(profile.name, user.id);
-
-  if (duplicate) fail('Pseudo déjà pris');
-
-  db.prepare(`
-    UPDATE users
-    SET name = ?, bio = ?, avatar = ?, banner = ?,
-        color1 = ?, color2 = ?, background = ?
-    WHERE id = ?
-  `).run(
-    profile.name,
-    String(profile.bio || '').slice(0, 190),
-    profile.avatar || '',
-    profile.banner || '',
-    profile.color1,
-    profile.color2,
-    profile.background || '',
-    user.id
-  );
+  const body=req.body||{}, profile={...user,...body};
+  checkName(profile.name); checkHandle(String(profile.handle||user.handle||''));
+  if(profile.name.toLowerCase()==='owner' && user.role!=='owner') fail('Pseudo réservé.');
+  for(const color of [profile.color1,profile.color2]) if(typeof color!=='string'||!/^#[0-9a-fA-F]{6}$/.test(color)) fail('Couleur invalide.');
+  const avatar=checkProfileImage(profile.avatar,'Photo de profil');
+  const banner=checkProfileImage(profile.banner,'Bannière');
+  const duplicateName=db.prepare('SELECT 1 FROM users WHERE name=? COLLATE NOCASE AND id!=?').get(profile.name,user.id);
+  if(duplicateName) fail('Pseudo déjà pris.');
+  const duplicateHandle=db.prepare('SELECT 1 FROM users WHERE handle=? COLLATE NOCASE AND id!=?').get(profile.handle,user.id);
+  if(duplicateHandle) fail('Identifiant @ déjà utilisé.');
+  db.prepare('UPDATE users SET name=?,handle=?,bio=?,avatar=?,banner=?,color1=?,color2=?,background=? WHERE id=?')
+    .run(profile.name,String(profile.handle).toLowerCase(),String(profile.bio||'').slice(0,190),avatar,banner,profile.color1,profile.color2,profile.background||'',user.id);
 });
 
 // CHANGER LE MOT DE PASSE
