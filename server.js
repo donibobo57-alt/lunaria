@@ -431,7 +431,7 @@ function readSetting(key, fallback) { const row=db.prepare('SELECT value FROM se
 function writeSetting(key,value) { db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,value); }
 function listBackups() {
   fs.mkdirSync(BACKUP_DIR,{recursive:true});
-  return fs.readdirSync(BACKUP_DIR).filter(name=>/^lunaria-full-\\d{8}T\\d{6}Z\\.json(?:\\.enc)?$/.test(name)).map(name=>{const file=path.join(BACKUP_DIR,name),stat=fs.statSync(file);return {name,createdAt:stat.mtime.toISOString(),size:stat.size,encrypted:name.endsWith('.enc'),remote:false};}).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+  return fs.readdirSync(BACKUP_DIR).filter(name=>/^lunaria-full-\d{8}T\d{6}Z\.json(?:\.enc)?$/.test(name)).map(name=>{const file=path.join(BACKUP_DIR,name),stat=fs.statSync(file);return {name,createdAt:stat.mtime.toISOString(),size:stat.size,encrypted:name.endsWith('.enc'),remote:false};}).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
 }
 function restoreSnapshot(snapshot) {
   if(!['lunaria-full-v1','lunaria-full-v2'].includes(snapshot.format)||!snapshot.tables||typeof snapshot.tables!=='object') fail('Sauvegarde invalide.');
@@ -460,7 +460,7 @@ async function createFullBackup(reason='manual') {
     const tables={}, tableNames=getBackupTables();
     db.transaction(()=>{for(const table of tableNames) tables[table]=db.prepare('SELECT * FROM "'+table+'"').all();})();
     const snapshot={format:'lunaria-full-v2',createdAt:new Date().toISOString(),reason,tableNames,tableCounts:Object.fromEntries(tableNames.map(table=>[table,tables[table].length])),tables};
-    const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\\.\\d{3}Z$/,'Z'); const name='lunaria-full-'+stamp+'.json.enc';
+    const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z'); const name='lunaria-full-'+stamp+'.json.enc';
     fs.writeFileSync(path.join(BACKUP_DIR,name),encryptBackup(snapshot),{mode:0o600,flag:'wx'});
     const files=listBackups(); for(const old of files.slice(12)) fs.unlinkSync(path.join(BACKUP_DIR,old.name));
     let remote=false, remoteError='';
