@@ -356,6 +356,9 @@ function settings() {
     <button class="ghost notification-button" type="button" onclick="showNotifications()">♢ Notifications <span id="notificationCount" hidden></span></button>
     <button class="ghost" type="button" onclick="installLunaria()">↓ Installer Lunaria</button>
     <button class="ghost" type="button" onclick="updateLunaria()">↻ Vérifier les mises à jour</button>
+    <p>Sauvegarde ton profil avant une mise à jour importante. Le fichier contient ta bio, ta photo, ta bannière et tes couleurs, mais aucun mot de passe ni jeton de bot.</p>
+    <button class="ghost" type="button" onclick="downloadProfileBackup()">↓ Télécharger une sauvegarde du profil</button>
+    <label>Restaurer une sauvegarde de profil<input type="file" accept="application/json,.json" onchange="restoreProfileBackup(this)"></label>
   </section>
   <section><h2>Mot de passe</h2>
     <label>Mot de passe actuel</label><div class="password-wrap"><input id="current" type="password"><button class="password-toggle" type="button" onclick="togglePassword('current', this)" aria-label="Afficher le mot de passe">◉</button></div>
@@ -369,6 +372,68 @@ function settings() {
     <button class="ghost" onclick="setRole(false)">Retirer admin</button></section>` : '') +
   `<section><button class="ghost" onclick="show('Bots')">Gérer mes trois bots</button>
     <button class="ghost" onclick="logout()">Se déconnecter</button></section>`;
+}
+
+async function downloadProfileBackup() {
+  try {
+    const backup = await api('/profile/export');
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'lunaria-profile-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    say('Sauvegarde du profil téléchargée. Conserve ce fichier en lieu sûr.');
+  } catch (error) {
+    say(error.message || 'Impossible de télécharger la sauvegarde.');
+  }
+}
+
+async function restoreProfileBackup(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  try {
+    if (file.size > 6 * 1024 * 1024) throw new Error('Fichier de sauvegarde trop volumineux.');
+    const backup = JSON.parse(await file.text());
+    const profile = backup && backup.profile;
+    if (backup.format !== 'lunaria-profile-v1' || !profile || typeof profile !== 'object') {
+      throw new Error('Ce fichier ne correspond pas à une sauvegarde de profil Lunaria.');
+    }
+    if (typeof profile.name !== 'string' || typeof profile.handle !== 'string') {
+      throw new Error('La sauvegarde ne contient pas les informations de profil requises.');
+    }
+    if (typeof profile.avatar === 'string' && profile.avatar.length > 3800000) {
+      throw new Error('La photo de profil de cette sauvegarde est trop volumineuse.');
+    }
+    if (typeof profile.banner === 'string' && profile.banner.length > 3800000) {
+      throw new Error('La bannière de cette sauvegarde est trop volumineuse.');
+    }
+    $('name').value = profile.name;
+    $('handle').value = profile.handle;
+    $('bio').value = typeof profile.bio === 'string' ? profile.bio : '';
+    me = {
+      ...me,
+      avatar: typeof profile.avatar === 'string' ? profile.avatar : '',
+      banner: typeof profile.banner === 'string' ? profile.banner : '',
+      color1: /^#[0-9a-fA-F]{6}$/.test(profile.color1) ? profile.color1 : me.color1,
+      color2: /^#[0-9a-fA-F]{6}$/.test(profile.color2) ? profile.color2 : me.color2,
+      background: typeof profile.background === 'string' ? profile.background : me.background
+    };
+    const avatarPreview = $('avatarPreview');
+    const bannerPreview = $('bannerPreview');
+    avatarPreview.src = me.avatar;
+    avatarPreview.hidden = !me.avatar;
+    bannerPreview.src = me.banner;
+    bannerPreview.hidden = !me.banner;
+    say('Sauvegarde chargée. Vérifie les champs puis clique sur « Enregistrer mon profil ».');
+  } catch (error) {
+    say(error.message || 'Impossible de lire cette sauvegarde.');
+  } finally {
+    input.value = '';
+  }
 }
 
 async function saveProfile() {
