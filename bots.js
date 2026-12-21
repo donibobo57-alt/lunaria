@@ -7,6 +7,8 @@ if (!process.env.SECRET) throw new Error('Définis SECRET sur le serveur');
 const key = crypto.scryptSync(process.env.SECRET, 'lunaria', 32);
 const bots = new Map();
 const connectedAt = new Map();
+const joinWindows = new Map();
+const raidAlertAt = new Map();
 const botKey = (userId, slot) => userId + ':' + slot;
 function encrypt(text) {
   const iv = crypto.randomBytes(12);
@@ -79,7 +81,25 @@ async function start(userId, slot, encrypted) {
       await channel.send({content:message,allowedMentions:{parse:[]}}).catch(()=>{});
     }
   }
-  client.on('guildMemberAdd', member => sendMemberNotice(member,'welcome'));
+  client.on('guildMemberAdd', async member => {
+  const getSetting=(key,fallback)=>db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value ?? fallback;
+  const channel=member.guild.systemChannel;
+  if(getSetting('anti_bot','true')==='true' && member.user.bot) {
+    if(channel?.isTextBased() && channel.send) await channel.send({content:'⚠️ Un compte bot vient de rejoindre le serveur. Vérifie son autorisation avant de lui attribuer des accès.',allowedMentions:{parse:[]}}).catch(()=>{});
+    return;
+  }
+  if(getSetting('anti_raid','true')==='true') {
+    const now=Date.now(), windowMs=Math.max(5,Math.min(120,Number(getSetting('raid_window_seconds','20'))||20))*1000;
+    const limit=Math.max(3,Math.min(30,Number(getSetting('raid_join_limit','8'))||8));
+    const key=member.guild.id, recent=(joinWindows.get(key)||[]).filter(t=>now-t<windowMs);
+    recent.push(now); joinWindows.set(key,recent); const lastAlert=raidAlertAt.get(key)||0;
+    if(recent.length>=limit && now-lastAlert>120000) {
+      raidAlertAt.set(key,now);
+      if(channel?.isTextBased() && channel.send) await channel.send({content:'🚨 Pic d’arrivées détecté : '+recent.length+' membres ont rejoint en '+Math.round(windowMs/1000)+' secondes. Vérifie les invitations et les nouveaux comptes.',allowedMentions:{parse:[]}}).catch(()=>{});
+    }
+  }
+  await sendMemberNotice(member,'welcome');
+});
   client.on('guildMemberRemove', member => sendMemberNotice(member,'farewell'));
   client.on('messageCreate', async m => {
     if (m.author.bot || !m.guild) return;
