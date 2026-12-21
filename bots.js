@@ -62,7 +62,8 @@ function parseLunariaJavaScript(source,user) {
     if(!/^[a-z0-9_-]{1,30}$/.test(name)) throw new Error('Commande '+(index+1)+' : nom invalide.');
     if(seen.has(name)) throw new Error('Commande en double : /'+name);
     if(!reply.trim() || reply.length>1500) throw new Error('Commande /'+name+' : réponse obligatoire, 1 500 caractères maximum.');
-    seen.add(name); return {name,reply,description:String(item?.description||'').slice(0,240)};
+    const prefix=String(item?.prefix||'!'); if(!['!','?','none','slash'].includes(prefix)) throw new Error('Commande /'+name+' : préfixe invalide (!, ?, none ou slash).');
+    seen.add(name); return {name,reply,prefix,description:String(item?.description||'').slice(0,240)};
   });
   return {commands,size,limit};
 }
@@ -91,7 +92,7 @@ async function start(userId, slot, encrypted) {
   };
   async function syncSlashCommands() {
     try {
-      const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json);}catch{return [];}});
+      const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json).filter(c=>c.prefix==='slash');}catch{return [];}});
       const installed=db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot).flatMap(row=>{try{return clean(JSON.parse(row.content)).commands;}catch{return [];}});
       const unique=new Map(); for(const command of [...custom,...installed]) if(command.name&&!unique.has(command.name)) unique.set(command.name,command);
       await client.application.commands.set([...unique.values()].slice(0,100).map(command=>({name:command.name,description:String(command.description||('Commande '+command.name)).slice(0,100).trim()||('Commande '+command.name),type:1})));
@@ -102,7 +103,7 @@ async function start(userId, slot, encrypted) {
   client.on('interactionCreate', async interaction => {
     if(!interaction.isChatInputCommand()) return;
     try {
-      const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json);}catch{return [];}});
+      const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json).filter(c=>c.prefix==='slash');}catch{return [];}});
       const installed=db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot).flatMap(row=>{try{return clean(JSON.parse(row.content)).commands;}catch{return [];}});
       const command=[...custom,...installed].find(item=>item.name===interaction.commandName);
       if(!command) return interaction.reply({content:'Cette commande n’est plus disponible.',ephemeral:true});
@@ -176,8 +177,7 @@ async function start(userId, slot, encrypted) {
       if (blocked) { await m.delete().catch(error => console.warn('[Lunaria] Suppression impossible:',error.message)); return; }
       const customCommands=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot)
         .flatMap(row=>{try{return JSON.parse(row.commands_json);}catch(error){console.error('[Lunaria] Commandes JS enregistrées invalides:',error.message);return [];}});
-      const command = customCommands.find(c=>commandText===String(c.name||'').toLowerCase()) ||
-        scripts.flatMap(s => s.commands||[]).find(c => commandText === String(c.name||'').toLowerCase());
+      const command = customCommands.find(c=>{const name=String(c.name||'').toLowerCase();if(c.prefix==='slash')return false;if(c.prefix==='none')return text===name;if(c.prefix==='?')return text.startsWith('?'+name);return text.startsWith('!'+name);});
       if (command) {
         await m.reply({content:String(command.reply||''),allowedMentions:{parse:[]}})
           .catch(error=>console.error('[Lunaria] Réponse de commande impossible ('+command.name+'):',error.message));
