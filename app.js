@@ -282,35 +282,22 @@ async function logout() {
 }
 
 async function shop(type) {
-  const list = (await api('/scripts')).filter(s => s.type === type);
-  const staff = me.role !== 'member';
-  const example = type === 'protect'
-    ? { antiLink: true, antiSpam: true, badWords: [], commands: [] }
-    : { commands: [{ name: 'salut', reply: 'Coucou !' }], antiLink: false, antiSpam: false, badWords: [] };
-  $('view').innerHTML = `<section><h2>${type==='protect'?'Protection':'Scripts communauté'}</h2>
-    <p>${type==='protect'?'Configurations défensives pour modération, anti-spam et liens indésirables.':'Scripts de commandes et réponses pour les bots de ta communauté.'}</p>
-    <button class="${type==='bot'?'':'ghost'}" onclick="show('Scripts')">Communauté</button>
-    <button class="${type==='protect'?'':'ghost'}" onclick="show('Protection')">Protection</button></section>`+
-  (list.map(s => `<section><span class="badge">${s.type==='protect'?'Protection':'Communauté'}</span><h3>${esc(s.title)}</h3>
-    <p>${esc(s.description)}<br>Par ${esc(s.author)}${s.approved ? '' : ' (en attente)'}</p>
-    <details><summary>Voir la configuration</summary><pre>${esc(JSON.stringify(s.content, null, 2))}</pre></details>
-    ${s.approved ? `<button onclick="show('Bots')">Associer à un bot</button>` : ''}
-    ${staff && !s.approved ? `<button class="ok" onclick="review(${s.id}, true)">Approuver</button><button class="ghost" onclick="review(${s.id}, false)">Refuser</button>` : ''}
-  </section>`).join('') || '<section>Aucun script pour le moment.</section>')+
-  `<section><h2>Créer un script</h2><p>Tu peux créer une configuration directement ici ou importer un fichier JSON depuis un dépôt GitHub public.</p>
-    <label>Source<select id="scriptSource" onchange="toggleScriptSource()"><option value="app">Créer dans Lunaria</option><option value="github">Importer depuis GitHub</option></select></label>
-    <div id="appScriptSource">
-      ${field('title', 'Titre', '')}${field('desc', 'Description', '')}
-      <label>Configuration JSON<textarea id="code" rows="9">${esc(JSON.stringify(example,null,2))}</textarea></label>
-    </div>
-    <div id="githubScriptSource" hidden>
-      ${field('repoUrl','Lien du dépôt GitHub public','')}
-      ${field('repoFile','Chemin du fichier JSON (ex. scripts/mon-script.json)','')}
-      ${field('ghTitle','Titre du script','')}
-      ${field('ghDesc','Description','')}
-    </div>
-    <label>Publication<select id="visibility"><option value="community">Publier dans la communauté</option><option value="private">Garder dans mes scripts personnels</option></select></label>
-    <button onclick="publish('${type}')">Créer le script</button>
+  const list=(await api('/scripts')).filter(s=>s.type===type), staff=me.role!=='member';
+  const example=type==='protect'?{category:'Sécurité',icon:'🛡️',antiLink:true,antiSpam:true,badWords:[],commands:[]}:{category:'Communauté',icon:'✨',commands:[{name:'salut',description:'Répond au message de bienvenue',question:'Comment souhaites-tu être accueilli ?',reply:'Coucou ! Bienvenue dans la communauté.'}],antiLink:false,antiSpam:false,badWords:[]};
+  $('view').innerHTML=`<section><h2>${type==='protect'?'Protection':'Bibliothèque de scripts'}</h2><p>Crée tes propres packs, modifie-les et garde-les privés ou propose-les à la communauté. Jusqu’à 100 commandes par script.</p>
+    <button class="${type==='bot'?'':'ghost'}" onclick="show('Scripts')">Communauté</button><button class="${type==='protect'?'':'ghost'}" onclick="show('Protection')">Protection</button></section>`+
+  (list.map(s=>`<section><div class="bot-slot-head"><span class="badge">${esc(s.content.category||s.type)} · ${s.content.commands?.length||0}/100</span><span>${s.visibility==='private'?'Privé':s.approved?'Communauté':'En attente'}</span></div><h3>${esc(s.content.icon||'✨')} ${esc(s.title)}</h3><p>${esc(s.description)}<br>Par ${esc(s.author)}</p>
+    <details><summary>Afficher les commandes et descriptions</summary>${(s.content.commands||[]).map(c=>`<details class="command-detail"><summary>!${esc(c.name)} — ${esc(c.description||'Sans description')}</summary><p>${esc(c.question||'')}</p><p><strong>Réponse :</strong> ${esc(c.reply)}</p></details>`).join('')||'<p>Aucune commande dans ce pack.</p>'}<details><summary>Options de protection</summary><pre>${esc(JSON.stringify({antiLink:s.content.antiLink,antiSpam:s.content.antiSpam,badWords:s.content.badWords},null,2))}</pre></details></details>
+    ${s.author===me.name?'<button onclick="editScript('+s.id+')">Modifier</button><button class="ghost" onclick="deleteScript('+s.id+')">Supprimer</button>':''}
+    ${s.approved?'<button onclick="show(\'Bots\')">Associer à un bot</button>':''}
+    ${staff&&!s.approved?'<button class="ok" onclick="review('+s.id+',true)">Approuver</button><button class="ghost" onclick="review('+s.id+',false)">Refuser</button>':''}
+  </section>`).join('')||'<section>Aucun script pour le moment.</section>')+
+  `<section><h2 id="scriptFormTitle">Créer un script</h2><p>Éditeur structuré : les commandes restent des réponses textuelles, le code importé n’est jamais exécuté.</p>
+    ${field('title','Titre','')}${field('desc','Description','')}${field('category','Catégorie',type==='protect'?'Sécurité':'Communauté')}${field('scriptIcon','Icône (emoji)','✨')}
+    <label>Commandes JSON (100 maximum)<textarea id="code" rows="12">${esc(JSON.stringify(example,null,2))}</textarea></label>
+    <p>Chaque commande utilise name, description, question et reply. Exemple : !salut.</p>
+    <label>Publication<select id="visibility"><option value="private">Privé · visible uniquement par moi</option><option value="community">Proposer à la communauté</option></select></label>
+    <button id="scriptSaveButton" onclick="publish('${type}')">Créer le script</button><button class="ghost" onclick="resetScriptEditor('${type}')">Nouveau</button>
   </section>`;
 }
 function toggleScriptSource() {
@@ -327,20 +314,35 @@ async function review(id, ok) {
   await api(`/scripts/${id}/review`, { ok });
   show(page);
 }
+let editingScriptId=null;
+function resetScriptEditor(type) {
+  editingScriptId=null;
+  $('title').value=''; $('desc').value=''; $('category').value=type==='protect'?'Sécurité':'Communauté'; $('scriptIcon').value='✨';
+  $('code').value=JSON.stringify(type==='protect'?{category:'Sécurité',icon:'🛡️',antiLink:true,antiSpam:true,badWords:[],commands:[]}:{category:'Communauté',icon:'✨',commands:[],antiLink:false,antiSpam:false,badWords:[]},null,2);
+  $('scriptFormTitle').textContent='Créer un script'; $('scriptSaveButton').textContent='Créer le script';
+}
+async function editScript(id) {
+  const s=(await api('/scripts')).find(x=>x.id===id);
+  if(!s) return say('Script introuvable');
+  editingScriptId=id;
+  $('title').value=s.title; $('desc').value=s.description; $('category').value=s.content.category||'Communauté'; $('scriptIcon').value=s.content.icon||'✨';
+  $('code').value=JSON.stringify(s.content,null,2); $('visibility').value=s.visibility;
+  $('scriptFormTitle').textContent='Modifier : '+s.title; $('scriptSaveButton').textContent='Enregistrer les modifications';
+  $('scriptFormTitle').scrollIntoView({behavior:'smooth'});
+}
+async function deleteScript(id) {
+  if(!confirm('Supprimer définitivement ce script ?')) return;
+  await api('/scripts/'+id,null,'DELETE'); say('Script supprimé'); await show(page);
+}
 async function publish(type) {
-  if ($('scriptSource')?.value === 'github') {
-    await api('/scripts/import-github', {
-      repoUrl:$('repoUrl').value.trim(), filePath:$('repoFile').value.trim(),
-      title:$('ghTitle').value.trim(), description:$('ghDesc').value.trim(), type, visibility:$('visibility').value
-    });
-  } else {
-    let content;
-    try { content = JSON.parse($('code').value); }
-    catch { return say('La configuration JSON contient une erreur'); }
-    await api('/scripts', { type, content, title: $('title').value, description: $('desc').value, visibility:$('visibility').value });
-  }
-  await show(page);
-  say(me.role === 'member' ? 'Script envoyé aux admins' : 'Script créé');
+  let content;
+  try { content=JSON.parse($('code').value); } catch { return say('La configuration JSON contient une erreur'); }
+  content.category=$('category').value.trim(); content.icon=$('scriptIcon').value.trim();
+  if(!Array.isArray(content.commands)||content.commands.length>100) return say('Ajoute une liste de 100 commandes maximum');
+  const payload={type,content,title:$('title').value.trim(),description:$('desc').value.trim(),visibility:$('visibility').value};
+  if(editingScriptId) await api('/scripts/'+editingScriptId,payload,'PUT');
+  else await api('/scripts',payload);
+  editingScriptId=null; await show(page); say(me.role==='member'?'Script envoyé aux admins':'Script enregistré');
 }
 
 if (session) { show('Profil'); refreshNotificationBadge(); notificationTimer = setInterval(refreshNotificationBadge, 30000); }
