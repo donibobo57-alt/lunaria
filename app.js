@@ -380,6 +380,8 @@ async function updateLunaria() {
     const reg=appServiceWorker || await navigator.serviceWorker.getRegistration('/');
     if(!reg) return say('Le service de mise à jour n’est pas encore prêt. Recharge la page.');
     await reg.update();
+    let worker=reg.waiting || reg.installing;
+    if(worker && worker.state==='installing') await new Promise(resolve=>worker.addEventListener('statechange',()=>{if(worker.state!=='installing') resolve();},{once:false}));
     if(reg.waiting) {
       reg.waiting.postMessage({type:'SKIP_WAITING'});
       say('Mise à jour prête : rechargement de Lunaria…');
