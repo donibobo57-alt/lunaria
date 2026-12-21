@@ -143,7 +143,9 @@ if (!db.prepare("SELECT 1 FROM users WHERE role = 'owner'").get()) {
 }
 
 db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)')
-  .run('credit', 'Créé par owner');
+  .run('credit', 'Créé par KIOZI');
+// Actualise uniquement l'ancien crédit par défaut, sans écraser un choix personnalisé de l'Owner.
+db.prepare("UPDATE settings SET value = 'Créé par KIOZI' WHERE key = 'credit' AND lower(value) = 'créé par owner'").run();
 
 module.exports = { db, hashPassword };
 

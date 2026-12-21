@@ -341,36 +341,52 @@ function field(id, label, value, type = 'text') {
 }
 
 function settings() {
-  $('view').innerHTML = `<section><h2>Personnaliser mon profil</h2>
-    ${field('name', 'Pseudo', me.name)}
-    ${field('handle', 'Identifiant @ (2 à 32 caractères)', me.handle||me.name)}
-    ${field('bio', 'Bio', me.bio)}
-    <label>Choisissez votre photo de profil<input id="avatarFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('avatarFile','avatarPreview')"></label>
-    <img id="avatarPreview" class="upload-preview avatar-preview" src="${esc(me.avatar||'')}" alt="Aperçu de la photo de profil" ${me.avatar?'':'hidden'}>
-    <label>Choisissez votre bannière<input id="bannerFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('bannerFile','bannerPreview')"></label>
-    <img id="bannerPreview" class="upload-preview banner-preview" src="${esc(me.banner||'')}" alt="Aperçu de la bannière" ${me.banner?'':'hidden'}>
-    <button class="auth-primary" onclick="saveProfile()">Enregistrer mon profil</button></section>
-  <section><h2>Application</h2>
-    <p>Retrouve ici les fonctions qui étaient dans la barre du haut.</p>
-    <button class="ghost notification-button" type="button" onclick="showNotifications()">♢ Notifications <span id="notificationCount" hidden></span></button>
-    <button class="ghost" type="button" onclick="installLunaria()">↓ Installer Lunaria</button>
-    <button class="ghost" type="button" onclick="updateLunaria()">↻ Vérifier les mises à jour</button>
-    <p>Sauvegarde ton profil avant une mise à jour importante. Le fichier contient ta bio, ta photo, ta bannière et tes couleurs, mais aucun mot de passe ni jeton de bot.</p>
-    <button class="ghost" type="button" onclick="downloadProfileBackup()">↓ Télécharger une sauvegarde du profil</button>
-    <label>Restaurer une sauvegarde de profil<input type="file" accept="application/json,.json" onchange="restoreProfileBackup(this)"></label>
-  </section>
-  <section><h2>Mot de passe</h2>
-    <label>Mot de passe actuel</label><div class="password-wrap"><input id="current" type="password"><button class="password-toggle" type="button" onclick="togglePassword('current', this)" aria-label="Afficher le mot de passe">◉</button></div>
-    <label>Nouveau mot de passe</label><div class="password-wrap"><input id="next" type="password"><button class="password-toggle" type="button" onclick="togglePassword('next', this)" aria-label="Afficher le mot de passe">◉</button></div>
-    <button onclick="savePassword()">Changer le mot de passe</button></section>` +
-  (me.role === 'owner' ? `<section><h2>Espace owner</h2>
-    ${field('cred', 'Crédit affiché', me.credit)}
-    <button onclick="saveCredit()">Modifier le crédit</button>
-    ${field('member', 'Pseudo d’un membre', '')}
-    <button class="ok" onclick="setRole(true)">Nommer admin</button>
-    <button class="ghost" onclick="setRole(false)">Retirer admin</button></section>` : '') +
-  `<section><button class="ghost" onclick="show('Bots')">Gérer mes trois bots</button>
-    <button class="ghost" onclick="logout()">Se déconnecter</button></section>`;
+  $('view').innerHTML = `
+    <section class="settings-hero">
+      <span class="badge">ESPACE PERSONNEL</span>
+      <h2>Paramètres</h2>
+      <p>Gère ton profil, la sécurité de ton compte et le fonctionnement de Lunaria depuis un seul endroit.</p>
+    </section>
+    <section class="settings-section">
+      <div class="settings-heading"><span class="settings-icon">✦</span><div><h2>Profil public</h2><p>Les informations visibles par les autres membres.</p></div></div>
+      ${field('name', 'Pseudo', me.name)}
+      ${field('handle', 'Identifiant public @', me.handle||me.name)}
+      ${field('bio', 'Présentation', me.bio)}
+      <label>Photo de profil<input id="avatarFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('avatarFile','avatarPreview')"></label>
+      <img id="avatarPreview" class="upload-preview avatar-preview" src="${esc(me.avatar||'')}" alt="Aperçu de la photo de profil" ${me.avatar?'':'hidden'}>
+      <label>Bannière<input id="bannerFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('bannerFile','bannerPreview')"></label>
+      <img id="bannerPreview" class="upload-preview banner-preview" src="${esc(me.banner||'')}" alt="Aperçu de la bannière" ${me.banner?'':'hidden'}>
+      <button class="auth-primary" onclick="saveProfile()">Enregistrer le profil</button>
+    </section>
+    <section class="settings-section">
+      <div class="settings-heading"><span class="settings-icon">↻</span><div><h2>Application et sauvegardes</h2><p>Mises à jour et protection de tes informations.</p></div></div>
+      <div class="settings-action"><div><strong>Notifications</strong><small>Demandes d’amis et messages reçus.</small></div><button class="ghost notification-button" type="button" onclick="showNotifications()">Ouvrir <span id="notificationCount" hidden></span></button></div>
+      <div class="settings-action"><div><strong>Installer Lunaria</strong><small>Ajouter Lunaria à ton écran d’accueil.</small></div><button class="ghost" type="button" onclick="installLunaria()">Installer</button></div>
+      <div class="settings-action"><div><strong>Mises à jour</strong><small>Charger la dernière version du site et de l’application.</small></div><button class="ghost" type="button" onclick="updateLunaria()">Vérifier</button></div>
+      <div class="settings-backup">
+        <strong>Sauvegarde du profil</strong>
+        <p>Cette sauvegarde contient ton pseudo, ta bio, ta photo, ta bannière et tes couleurs. Elle ne contient pas les mots de passe, les sessions ni les jetons des bots. Les comptes et les données partagées restent stockés sur le serveur.</p>
+        <button class="auth-primary" type="button" onclick="downloadProfileBackup()">Télécharger ma sauvegarde</button>
+        <label>Restaurer une sauvegarde de profil<input type="file" accept="application/json,.json" onchange="restoreProfileBackup(this)"></label>
+      </div>
+    </section>
+    <section class="settings-section">
+      <div class="settings-heading"><span class="settings-icon">⌑</span><div><h2>Sécurité du compte</h2><p>Garde ton compte protégé avec un mot de passe solide.</p></div></div>
+      <label>Mot de passe actuel</label><div class="password-wrap"><input id="current" type="password" autocomplete="current-password"><button class="password-toggle" type="button" onclick="togglePassword('current', this)" aria-label="Afficher le mot de passe">◉</button></div>
+      <label>Nouveau mot de passe</label><div class="password-wrap"><input id="next" type="password" autocomplete="new-password" minlength="8"><button class="password-toggle" type="button" onclick="togglePassword('next', this)" aria-label="Afficher le mot de passe">◉</button></div>
+      <p class="password-rules">8 caractères minimum · 1 majuscule · 1 chiffre · 1 caractère spécial</p>
+      <button onclick="savePassword()">Changer le mot de passe</button>
+    </section>` +
+  (me.role === 'owner' ? `<section class="settings-section owner-settings">
+    <div class="settings-heading"><span class="settings-icon">◆</span><div><h2>Administration Owner</h2><p>Outils réservés au propriétaire de Lunaria.</p></div></div>
+    ${field('member', 'Pseudo du membre', '')}
+    <div class="settings-action"><div><strong>Rôle administrateur</strong><small>Autoriser un membre à gérer la communauté.</small></div><button class="ok" onclick="setRole(true)">Nommer admin</button></div>
+    <button class="ghost" onclick="setRole(false)">Retirer les droits admin</button>
+  </section>` : '') +
+  `<section class="settings-footer">
+    <button class="ghost" onclick="show('Bots')">Gérer mes bots</button>
+    <button class="ghost" onclick="logout()">Se déconnecter</button>
+  </section>`;
 }
 
 async function downloadProfileBackup() {
