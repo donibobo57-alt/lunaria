@@ -238,3 +238,5 @@ nav button:focus-visible{outline-offset:-2px}
 .custom-terminal.terminal-ready{background:#edf4ef;color:#315d42;border-color:#d6e7da}
 .custom-terminal.terminal-error{background:#f7eeee;color:#8b4141;border-color:#ead6d6}
 #customJsCode{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;min-height:240px;line-height:1.55;white-space:pre}
+
+.script-character-count{font-size:13px;font-weight:800;color:#64748b;text-align:right;margin-top:8px}.script-character-count.over-limit{color:#b42318}
