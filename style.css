@@ -138,3 +138,6 @@ label input,label textarea,label select{margin-top:9px}
 section>p{line-height:1.75;margin:10px 0 17px}
 .upload-preview{max-height:220px}.avatar-preview{width:96px;height:96px;max-height:96px}.banner-preview{height:150px}
 @media(max-width:520px){nav{width:calc(100% - 20px);gap:4px;padding:7px}nav button{min-width:78px;font-size:11px;padding:11px 8px}section{padding:20px 17px}label{margin-top:18px}}
+
+/* Défilement fluide et zones de saisie plus compactes */
+html{overflow-y:auto;overscroll-behavior-y:contain}body{overflow-x:hidden;overflow-y:visible;min-height:100dvh}#view{min-height:1px}textarea#code{min-height:180px;max-height:55vh;overflow:auto}section{overflow:visible}
