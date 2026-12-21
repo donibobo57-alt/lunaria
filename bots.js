@@ -130,7 +130,7 @@ module.exports = (app, route) => {
   route('post', '/bots/:slot/scripts/:id', (req, user) => {
     const slot=Number(req.params.slot), id=Number(req.params.id);
     if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
-    if (!db.prepare('SELECT 1 FROM scripts WHERE id=? AND approved=1').get(id)) throw new Error('Script indisponible');
+    if (!db.prepare("SELECT 1 FROM scripts WHERE id=? AND approved=1 AND (visibility='community' OR author_id=?)").get(id,user.id)) throw new Error('Script indisponible');
     db.prepare('INSERT OR IGNORE INTO bot_installs(user_id,slot,script_id) VALUES(?,?,?)').run(user.id,slot,id);
   });
   route('delete', '/bots/:slot/scripts/:id', (req, user) => {
@@ -181,11 +181,23 @@ module.exports = (app, route) => {
     if(user.role==='member') throw new Error('Réservé aux admins');
     db.prepare(req.body?.ok?'UPDATE scripts SET approved=1 WHERE id=?':'DELETE FROM scripts WHERE id=?').run(req.params.id);
   });
-  for(const b of db.prepare('SELECT user_id,slot,token FROM bot_slots').all())
-    start(b.user_id,b.slot,b.token).catch(()=>console.log('Bot non démarré : '+b.user_id+':'+b.slot));
-  // Compatibilité : les anciennes installations stockaient un seul token dans users.token.
-  for(const u of db.prepare('SELECT id,token FROM users WHERE token IS NOT NULL').all()) {
-    const exists=db.prepare('SELECT 1 FROM bot_slots WHERE user_id=? AND slot=1').get(u.id);
-    if(!exists) start(u.id,1,u.token).then(()=>db.prepare('INSERT OR IGNORE INTO bot_slots VALUES(?,?,?,?)').run(u.id,1,u.token,Date.now())).catch(()=>{});
+  // Migre les anciens jetons en clair vers le format chiffré avant toute reconnexion.
+  for (const b of db.prepare('SELECT user_id,slot,token FROM bot_slots').all()) {
+    let stored = b.token;
+    if (stored.split('.').length !== 3) {
+      stored = encrypt(stored);
+      db.prepare('UPDATE bot_slots SET token=? WHERE user_id=? AND slot=?').run(stored,b.user_id,b.slot);
+    }
+    start(b.user_id,b.slot,stored).catch(()=>console.log('Bot non démarré : '+b.user_id+':'+b.slot));
+  }
+  // Compatibilité pour les bases où l'ancien jeton n'aurait pas encore été copié.
+  for (const u of db.prepare('SELECT id,token FROM users WHERE token IS NOT NULL').all()) {
+    const exists = db.prepare('SELECT 1 FROM bot_slots WHERE user_id=? AND slot=1').get(u.id);
+    if (!exists) {
+      const encrypted = u.token.split('.').length === 3 ? u.token : encrypt(u.token);
+      db.prepare('INSERT OR IGNORE INTO bot_slots VALUES(?,?,?,?)').run(u.id,1,encrypted,Date.now());
+      db.prepare('UPDATE users SET token=NULL WHERE id=?').run(u.id);
+      start(u.id,1,encrypted).catch(()=>console.log('Ancien bot non démarré : '+u.id));
+    }
   }
 };
