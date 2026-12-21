@@ -1,5 +1,5 @@
 @import url('https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;500;600;700;800;900&display=swap');
-:root{--bg:#130d24;--panel:rgba(38,27,61,.64);--panel2:rgba(48,34,76,.72);--ink:#fffaff;--muted:#d0c3e3;--line:rgba(232,214,255,.2);--accent:#c59aff;--accent2:#8d65d4;--good:#83e0c1;--radius:25px;--shadow:0 18px 48px rgba(5,2,12,.34);color-scheme:dark}
+:root{--bg:#f5eff8;--panel:rgba(255,255,255,.66);--panel2:rgba(255,255,255,.78);--ink:#30283b;--muted:#6d6277;--line:rgba(255,255,255,.72);--accent:#b99bd7;--accent2:#9877bb;--good:#74bca7;--radius:23px;--shadow:0 12px 34px rgba(49,31,66,.13);color-scheme:light}
 *{box-sizing:border-box}
 html{min-height:100%;scroll-behavior:smooth}
 body{position:relative;isolation:isolate;margin:0 auto;width:min(100%,920px);min-height:100vh;padding:18px 18px 112px;color:var(--ink);font:500 15px/1.65 'Nunito Sans',sans-serif;letter-spacing:.012em}
