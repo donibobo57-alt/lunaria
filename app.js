@@ -40,7 +40,7 @@ async function api(path, body, method = body ? 'POST' : 'GET') {
     say(message);
     throw new Error(message);
   }
-  if (response.status === 401) { remember(''); auth(); }
+  if (response.status === 401) { auth(true); }
   if (!response.ok) {
     const message = data && data.error ? data.error : 'Une erreur serveur est survenue.';
     say(message);
@@ -50,9 +50,9 @@ async function api(path, body, method = body ? 'POST' : 'GET') {
 }
 
 let registrationDraft = null;
-function auth() {
+function auth(sessionUnavailable = false) {
   $('nav').innerHTML = '';
-  $('view').innerHTML = `<section class="auth-card"><div class="auth-emblem">✦</div><h2>Bienvenue sur Lunaria</h2><p>Ton espace doux pour tes bots et tes scripts.</p>
+  $('view').innerHTML = `<section class="auth-card"><div class="auth-emblem">✦</div><h2>Bienvenue sur Lunaria</h2><p>Ton espace doux pour tes bots et tes scripts.</p>${sessionUnavailable && session ? '<p class="auth-session-note">Ta dernière session est conservée sur cet appareil. Après une mise à jour ou un redémarrage, recharge Lunaria pour retrouver ton compte. Si ta session a réellement expiré, reconnecte-toi.</p>' : ''}
     <label>Pseudo ou @identifiant<input id="n" autocomplete="username" placeholder="Ton pseudo"></label>
     <label>Mot de passe</label><div class="password-wrap"><input id="p" type="password" autocomplete="current-password"><button class="password-toggle" type="button" aria-label="Afficher le mot de passe" onclick="togglePassword('p', this)">◉</button></div>
     <button class="auth-primary" onclick="enter('login')">Se connecter</button>
