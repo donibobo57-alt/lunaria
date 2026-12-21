@@ -202,6 +202,7 @@ async function botsPage() {
       <button class="ghost" onclick="removeBot(${b.slot})">Supprimer ce bot</button>`
       : `<h3>Ajouter un bot à cet emplacement</h3><label>Jeton du bot Discord<input id="botToken${b.slot}" type="password" autocomplete="off" placeholder="Jeton du bot (stocké chiffré)"></label>
       <button onclick="connectBot(${b.slot})">Connecter ce bot</button>`}
+    <button class="ghost" onclick="showCustomBotScripts(${b.slot})">Scripts JavaScript</button>
   </section>`).join('');
   botUptimeTimer=setInterval(refreshBotUptimes,10000);
 }
@@ -218,9 +219,56 @@ async function removeBot(slot) {
   say('Bot supprimé');
   await botsPage();
 }
+let editingCustomScriptId=null;
+function customScriptTemplate() {
+  return 'module.exports = {\n  "commands": [\n    { "name": "ping", "reply": "Pong !" },\n    { "name": "salut", "reply": "Salut ! Bienvenue sur le serveur." }\n  ]\n};';
+}
+async function showCustomBotScripts(slot,terminal='') {
+  editingCustomScriptId=null;
+  const [list,slots]=await Promise.all([api('/bots/'+slot+'/custom-scripts'),api('/bots')]);
+  const bot=slots.find(x=>x.slot===slot);
+  $('view').innerHTML=`<section><button class="ghost" onclick="show('Bots')">← Mes bots</button><h2>Scripts JavaScript</h2><p>Bot sélectionné : <strong>${esc(bot?.tag||('Emplacement '+slot))}</strong> · ${bot?.online?'Connecté':'Hors ligne'}</p><p>Limite : 15 000 caractères Owner, 10 000 pour les autres.</p></section>`+
+  (list.map(s=>`<section class="custom-script-card"><div class="bot-slot-head"><strong>${esc(s.title)}</strong><span class="badge">${s.commandCount} commandes</span></div><p>${s.charCount} caractères · ${s.enabled?'Activé':'Désactivé'}</p><button onclick="editCustomBotScript(${slot},${s.id})">Modifier</button><button class="ghost" onclick="deleteCustomBotScript(${slot},${s.id})">Supprimer</button></section>`).join('')||'<section>Aucun script JavaScript associé à ce bot.</section>')+
+  `<section><h3 id="customScriptTitle">Créer un script</h3><label>Nom du script<input id="customScriptName" maxlength="60" placeholder="Ex. Commandes de bienvenue"></label><label>Code JavaScript<textarea id="customJsCode" rows="13" spellcheck="false"></textarea></label><p>Format JavaScript Lunaria : <code>module.exports = {"commands":[{"name":"ping","reply":"Pong !"}]};</code>. Le JavaScript libre n’est pas exécuté dans le serveur partagé.</p><button class="ghost" onclick="checkCustomBotScript(${slot})">Vérifier le code</button><button onclick="saveCustomBotScript(${slot})">Enregistrer et associer au bot</button><div id="customTerminal" class="custom-terminal" role="status">${esc(terminal||'En attente de vérification…')}</div></section>`;
+  $('customJsCode').value=customScriptTemplate();
+}
+async function checkCustomBotScript(slot) {
+  const terminal=$('customTerminal'); terminal.className='custom-terminal'; terminal.textContent='Vérification de la syntaxe JavaScript…';
+  try {
+    const result=await api('/bots/'+slot+'/custom-scripts/check',{source:$('customJsCode').value});
+    terminal.className='custom-terminal terminal-ready';
+    terminal.textContent='✓ Syntaxe JavaScript valide\n✓ '+result.commandCount+' commande(s) détectée(s)\n✓ '+result.charCount+' / '+result.limit+' caractères\n'+(result.online?'✓ BOT READY — '+result.botName:'! Code valide — bot hors ligne');
+  } catch(error) { terminal.className='custom-terminal terminal-error'; terminal.textContent='✕ ERREUR\n'+error.message; }
+}
+async function saveCustomBotScript(slot) {
+  const title=$('customScriptName').value.trim(), source=$('customJsCode').value, terminal=$('customTerminal');
+  if(!title) return say('Donne un nom à ton script.');
+  terminal.className='custom-terminal'; terminal.textContent='Validation et association au bot…';
+  try {
+    const payload={title,source};
+    const result=editingCustomScriptId?await api('/bots/'+slot+'/custom-scripts/'+editingCustomScriptId,payload,'PUT'):await api('/bots/'+slot+'/custom-scripts',payload);
+    editingCustomScriptId=null; await showCustomBotScripts(slot,result.status);
+    const node=$('customTerminal'); node.className='custom-terminal terminal-ready';
+    node.textContent='✓ Script enregistré\n✓ '+result.commandCount+' commande(s)\n'+result.charCount+' / '+result.limit+' caractères\n'+result.status;
+  } catch(error) { terminal.className='custom-terminal terminal-error'; terminal.textContent='✕ ERREUR\n'+error.message; }
+}
+async function editCustomBotScript(slot,id) {
+  const item=(await api('/bots/'+slot+'/custom-scripts')).find(x=>x.id===id);
+  if(!item) return say('Script introuvable.');
+  await showCustomBotScripts(slot); editingCustomScriptId=id;
+  $('customScriptName').value=item.title; $('customJsCode').value=item.source;
+  $('customScriptTitle').textContent='Modifier : '+item.title;
+  $('customJsCode').scrollIntoView({behavior:'smooth',block:'center'});
+}
+async function deleteCustomBotScript(slot,id) {
+  if(!confirm('Supprimer ce script JavaScript ?')) return;
+  await api('/bots/'+slot+'/custom-scripts/'+id,null,'DELETE'); say('Script supprimé.');
+  await showCustomBotScripts(slot);
+}
+
 async function showBotScripts(slot) {
   const list=await api('/bots/'+slot+'/scripts');
-  $('view').innerHTML=`<section><button class="ghost" onclick="show('Bots')">← Mes bots</button><h2>Scripts du bot ${slot}</h2><p>Choisis les configurations actives pour cet emplacement.</p></section>`+
+  $('view').innerHTML=`<section><button class="ghost" onclick="show('Bots')">← Mes bots</button><h2>Scripts du bot ${slot}</h2><p>Choisis les configurations actives pour cet emplacement.</p><button class="ghost" onclick="showCustomBotScripts(${slot})">Créer un script JavaScript pour ce bot</button></section>`+
   (list.map(s=>`<section><span class="badge">${s.type==='protect'?'Protection':'Communauté'}</span><h3>${esc(s.title)}</h3><p>${esc(s.description)}</p><details><summary>Détails de la configuration</summary><pre>${esc(JSON.stringify(s.content,null,2))}</pre></details>
     <button onclick="toggleBotScript(${slot},${s.id},${!!s.installed})">${s.installed?'Retirer de ce bot':'Associer à ce bot'}</button></section>`).join('')||'<section>Aucun script disponible. Explore la bibliothèque.</section>')+
   `<section><button onclick="show('Scripts')">Parcourir la bibliothèque</button></section>`;

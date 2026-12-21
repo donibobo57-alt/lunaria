@@ -1,5 +1,6 @@
 'use strict';
 const crypto = require('crypto');
+const vm = require('vm');
 const { Client, GatewayIntentBits: I } = require('discord.js');
 const { db } = require('./db');
 
@@ -45,6 +46,26 @@ function clean(s) {
   };
 }
 function scriptCharacterLimit(user) { return user?.role === 'owner' ? 15000 : 10000; }
+function parseLunariaJavaScript(source,user) {
+  if(typeof source!=='string' || !source.trim()) throw new Error('Le code JavaScript est vide.');
+  const size=Array.from(source).length, limit=scriptCharacterLimit(user);
+  if(size>limit) throw new Error('Script trop volumineux : '+size+' caractères. Limite : '+limit+'.');
+  try { new vm.Script(source,{filename:'lunaria-user-script.js'}); }
+  catch(error) { throw new Error('Erreur JavaScript : '+String(error.message).slice(0,180)); }
+  const body=source.replace(/^\s*module\.exports\s*=\s*/,'').trim().replace(/;\s*$/,'');
+  let config;
+  try { config=JSON.parse(body); } catch { throw new Error('Format attendu : module.exports = {"commands":[{"name":"ping","reply":"Pong !"}]};'); }
+  if(!config || Array.isArray(config) || Object.keys(config).some(k=>k!=='commands') || !Array.isArray(config.commands) || config.commands.length>100) throw new Error('Le script doit contenir uniquement un tableau commands (100 commandes maximum).');
+  const seen=new Set();
+  const commands=config.commands.map((item,index)=>{
+    const name=String(item?.name||'').toLowerCase(), reply=String(item?.reply||'');
+    if(!/^[a-z0-9_-]{1,30}$/.test(name)) throw new Error('Commande '+(index+1)+' : nom invalide.');
+    if(seen.has(name)) throw new Error('Commande en double : !'+name);
+    if(!reply.trim() || reply.length>1500) throw new Error('Commande !'+name+' : réponse obligatoire, 1 500 caractères maximum.');
+    seen.add(name); return {name,reply,description:String(item?.description||'').slice(0,240)};
+  });
+  return {commands,size,limit};
+}
 function validateScriptSize(config, user) {
   const size=Array.from(JSON.stringify(config)).length;
   const limit=scriptCharacterLimit(user);
@@ -120,7 +141,8 @@ async function start(userId, slot, encrypted) {
       (s.antiLink && /https?:\/\/|discord\.gg\//.test(text)) ||
       (s.antiSpam && times.length > 5) || s.badWords.some(w => text.includes(w)));
     if (blocked) { await m.delete().catch(() => {}); return; }
-    const command = scripts.flatMap(s => s.commands).find(c => text === '!' + c.name);
+    const customCommands=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json);}catch{return [];}});
+    const command = customCommands.find(c=>text==='!'+c.name) || scripts.flatMap(s => s.commands).find(c => text === '!' + c.name);
     if (command) await m.reply(command.reply).catch(() => {});
   });
   await client.login(decrypt(encrypted));
@@ -215,9 +237,43 @@ function seedDefaultScripts() {
   tx();
 }
 
-module.exports = (app, route) => {
+function registerRoutes(app, route) {
   seedDefaultScripts();
   route('get', '/bots', (req, user) => [1,2,3].map(slot => getProfile(user.id, slot)));
+  route('get', '/bots/:slot/custom-scripts', (req,user) => {
+    const slot=Number(req.params.slot); if(![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
+    return db.prepare('SELECT id,title,source,commands_json,enabled,created_at,updated_at FROM bot_custom_scripts WHERE user_id=? AND slot=? ORDER BY id DESC').all(user.id,slot).map(row=>({...row,commandCount:JSON.parse(row.commands_json).length,charCount:Array.from(row.source).length}));
+  });
+  route('post', '/bots/:slot/custom-scripts/check', (req,user) => {
+    const slot=Number(req.params.slot); if(![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
+    const checked=parseLunariaJavaScript(req.body?.source,user), bot=getProfile(user.id,slot);
+    return {ok:true,commandCount:checked.commands.length,charCount:checked.size,limit:checked.limit,botName:bot.tag||('Emplacement '+slot),online:bot.online};
+  });
+  route('post', '/bots/:slot/custom-scripts', (req,user) => {
+    const slot=Number(req.params.slot), body=req.body||{};
+    if(![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
+    if(!db.prepare('SELECT 1 FROM bot_slots WHERE user_id=? AND slot=?').get(user.id,slot)) throw new Error('Connecte d’abord un bot à cet emplacement.');
+    const title=String(body.title||'').trim().slice(0,60); if(!title) throw new Error('Donne un nom à ton script.');
+    const checked=parseLunariaJavaScript(body.source,user), now=Date.now();
+    const result=db.prepare('INSERT INTO bot_custom_scripts(user_id,slot,title,source,commands_json,enabled,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)').run(user.id,slot,title,body.source,JSON.stringify(checked.commands),now,now);
+    const bot=getProfile(user.id,slot);
+    return {id:Number(result.lastInsertRowid),title,commandCount:checked.commands.length,charCount:checked.size,limit:checked.limit,online:bot.online,status:bot.online?'BOT READY — '+bot.tag:'SCRIPT VALIDÉ — bot hors ligne, reconnecte-le pour tester'};
+  });
+  route('put', '/bots/:slot/custom-scripts/:id', (req,user) => {
+    const slot=Number(req.params.slot), id=Number(req.params.id), body=req.body||{};
+    if(![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
+    if(!db.prepare('SELECT id FROM bot_custom_scripts WHERE id=? AND user_id=? AND slot=?').get(id,user.id,slot)) throw new Error('Script introuvable.');
+    const title=String(body.title||'').trim().slice(0,60); if(!title) throw new Error('Donne un nom à ton script.');
+    const checked=parseLunariaJavaScript(body.source,user);
+    db.prepare('UPDATE bot_custom_scripts SET title=?,source=?,commands_json=?,updated_at=? WHERE id=? AND user_id=? AND slot=?').run(title,body.source,JSON.stringify(checked.commands),Date.now(),id,user.id,slot);
+    const bot=getProfile(user.id,slot);
+    return {id,title,commandCount:checked.commands.length,charCount:checked.size,limit:checked.limit,online:bot.online,status:bot.online?'BOT READY — '+bot.tag:'SCRIPT VALIDÉ — bot hors ligne, reconnecte-le pour tester'};
+  });
+  route('delete', '/bots/:slot/custom-scripts/:id', (req,user) => {
+    const slot=Number(req.params.slot); if(![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
+    db.prepare('DELETE FROM bot_custom_scripts WHERE id=? AND user_id=? AND slot=?').run(Number(req.params.id),user.id,slot);
+  });
+
   route('post', '/bots/:slot', async (req, user) => {
     const slot = Number(req.params.slot);
     if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
@@ -317,23 +373,23 @@ module.exports = (app, route) => {
     if(user.role==='member') throw new Error('Réservé aux admins');
     db.prepare(req.body?.ok?'UPDATE scripts SET approved=1 WHERE id=?':'DELETE FROM scripts WHERE id=?').run(req.params.id);
   });
-  // Migre les anciens jetons en clair vers le format chiffré avant toute reconnexion.
+  reconnectStoredBots();
+}
+function reconnectStoredBots() {
   for (const b of db.prepare('SELECT user_id,slot,token FROM bot_slots').all()) {
-    let stored = b.token;
-    if (stored.split('.').length !== 3) {
-      stored = encrypt(stored);
-      db.prepare('UPDATE bot_slots SET token=? WHERE user_id=? AND slot=?').run(stored,b.user_id,b.slot);
-    }
+    let stored=b.token;
+    if(stored.split('.').length!==3) { stored=encrypt(stored); db.prepare('UPDATE bot_slots SET token=? WHERE user_id=? AND slot=?').run(stored,b.user_id,b.slot); }
     start(b.user_id,b.slot,stored).catch(()=>console.log('Bot non démarré : '+b.user_id+':'+b.slot));
   }
-  // Compatibilité pour les bases où l'ancien jeton n'aurait pas encore été copié.
-  for (const u of db.prepare('SELECT id,token FROM users WHERE token IS NOT NULL').all()) {
-    const exists = db.prepare('SELECT 1 FROM bot_slots WHERE user_id=? AND slot=1').get(u.id);
-    if (!exists) {
-      const encrypted = u.token.split('.').length === 3 ? u.token : encrypt(u.token);
-      db.prepare('INSERT OR IGNORE INTO bot_slots VALUES(?,?,?,?)').run(u.id,1,encrypted,Date.now());
+  for(const u of db.prepare('SELECT id,token FROM users WHERE token IS NOT NULL').all()) {
+    const exists=db.prepare('SELECT 1 FROM bot_slots WHERE user_id=? AND slot=1').get(u.id);
+    if(!exists) {
+      const encrypted=u.token.split('.').length===3?u.token:encrypt(u.token);
+      db.prepare('INSERT OR IGNORE INTO bot_slots(user_id,slot,token,created_at) VALUES(?,?,?,?)').run(u.id,1,encrypted,Date.now());
       db.prepare('UPDATE users SET token=NULL WHERE id=?').run(u.id);
       start(u.id,1,encrypted).catch(()=>console.log('Ancien bot non démarré : '+u.id));
     }
   }
-};
+}
+registerRoutes.reconnectStoredBots = reconnectStoredBots;
+module.exports = registerRoutes;

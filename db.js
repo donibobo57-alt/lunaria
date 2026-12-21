@@ -5,6 +5,7 @@ const path = require('path');
 
 const dbPath = process.env.DB_PATH || path.join(__dirname, 'lunaria.db');
 fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+const dbWasNew = !fs.existsSync(dbPath) || fs.statSync(dbPath).size === 0;
 if (process.env.RENDER && !process.env.DB_PATH) {
   console.warn('[Lunaria] DB_PATH absent : la base SQLite utilise le stockage local du service et peut ne pas survivre à un redéploiement. Configure DB_PATH sur un disque persistant Render.');
 }
@@ -147,7 +148,7 @@ db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)')
 // Actualise uniquement l'ancien crédit par défaut, sans écraser un choix personnalisé de l'Owner.
 db.prepare("UPDATE settings SET value = 'Créé par KIOZI' WHERE key = 'credit' AND lower(value) = 'créé par owner'").run();
 
-module.exports = { db, hashPassword };
+module.exports = { db, hashPassword, dbWasNew };
 
 
 // Notifications persistantes (centre de notifications Lunaria).
@@ -167,3 +168,5 @@ CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications(user_id, read
 
 // Ratings publiques, modifiables par leur auteur.
 db.exec(`CREATE TABLE IF NOT EXISTS creator_ratings (id INTEGER PRIMARY KEY, creator_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, rater_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), created_at INTEGER NOT NULL, UNIQUE(creator_id,rater_id), CHECK(creator_id<>rater_id)); CREATE INDEX IF NOT EXISTS creator_ratings_target_idx ON creator_ratings(creator_id); CREATE TABLE IF NOT EXISTS script_ratings (id INTEGER PRIMARY KEY, script_id INTEGER NOT NULL REFERENCES scripts(id) ON DELETE CASCADE, rater_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), created_at INTEGER NOT NULL, UNIQUE(script_id,rater_id)); CREATE INDEX IF NOT EXISTS script_ratings_target_idx ON script_ratings(script_id);`);
+
+db.exec(`CREATE TABLE IF NOT EXISTS bot_custom_scripts (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, slot INTEGER NOT NULL CHECK(slot BETWEEN 1 AND 3), title TEXT NOT NULL, source TEXT NOT NULL, commands_json TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS bot_custom_scripts_owner_idx ON bot_custom_scripts(user_id,slot,enabled);`);
