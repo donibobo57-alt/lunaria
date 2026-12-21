@@ -157,7 +157,14 @@ route('post', '/register/start', async req => {
     }),
     signal:AbortSignal.timeout(12000)
   }); } catch { fail('Le service email ne répond pas. Réessaie dans quelques instants.'); }
-  if(!sent.ok) {\n    let detail='';\n    try { const result=await sent.json(); detail=String(result.message||result.error||''); } catch {}\n    console.error('Resend email error:',sent.status,detail.slice(0,300));\n    if(sent.status===401||sent.status===403) fail('La clé Resend est invalide ou ne possède pas le droit d’envoyer des emails. Vérifie RESEND_API_KEY dans Render.');\n    if(sent.status===422) fail('Resend refuse l’expéditeur ou le destinataire. Vérifie que EMAIL_FROM utilise un domaine vérifié dans Resend.');\n    fail('Resend a refusé l’envoi (HTTP '+sent.status+'). Vérifie le domaine expéditeur et les paramètres Resend.');\n  }
+  if(!sent.ok) {
+    let detail='';
+    try { const result=await sent.json(); detail=String(result.message||result.error||''); } catch {}
+    console.error('Resend email error:',sent.status,detail.slice(0,300));
+    if(sent.status===401||sent.status===403) fail('La clé Resend est invalide ou ne possède pas le droit d’envoyer des emails. Vérifie RESEND_API_KEY dans Render.');
+    if(sent.status===422) fail('Resend refuse l’expéditeur ou le destinataire. Vérifie que EMAIL_FROM utilise un domaine vérifié dans Resend.');
+    fail('Resend a refusé l’envoi (HTTP '+sent.status+'). Vérifie le domaine expéditeur et les paramètres Resend.');
+  }
   db.prepare('INSERT INTO email_verifications(email,code_hash,expires_at,sent_at,attempts) VALUES(?,?,?,?,0) ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash,expires_at=excluded.expires_at,sent_at=excluded.sent_at,attempts=0')
     .run(email,emailCodeHash(email,code),Date.now()+10*60*1000,Date.now());
   return {ok:true,email};
