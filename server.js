@@ -405,6 +405,49 @@ app.get('/health', (req, res) => {
   });
 });
 
+// EXPLORATEUR DE DÉPÔTS GITHUB PUBLICS (lecture seule)
+function githubPart(value, label) {
+  const clean = String(value || '').trim();
+  if (!/^[A-Za-z0-9_.-]{1,100}$/.test(clean) || clean === '.' || clean === '..') fail(label + ' invalide');
+  return clean;
+}
+route('get', '/github/:owner/:repo', async (req) => {
+  const owner = githubPart(req.params.owner, 'Propriétaire');
+  const repoName = githubPart(req.params.repo.replace(/\.git$/i, ''), 'Dépôt');
+  const response = await fetch('https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repoName), {
+    headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'Lunaria-App' },
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) fail(response.status === 404 ? 'Dépôt public introuvable (ou privé)' : 'GitHub indisponible (' + response.status + ')');
+  const data = await response.json();
+  return { name:data.full_name, description:data.description || '', defaultBranch:data.default_branch, htmlUrl:data.html_url, private:data.private, stars:data.stargazers_count, updatedAt:data.updated_at };
+});
+route('get', '/github/:owner/:repo/files', async (req) => {
+  const owner = githubPart(req.params.owner, 'Propriétaire');
+  const repoName = githubPart(req.params.repo.replace(/\.git$/i, ''), 'Dépôt');
+  const branch = githubPart(req.query.ref || 'HEAD', 'Branche');
+  const pathValue = String(req.query.path || '').replace(/^\/+|\/+$/g, '');
+  if (pathValue.split('/').some(part => part === '..')) fail('Chemin invalide');
+  const endpoint = 'https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repoName) + '/contents/' + pathValue.split('/').filter(Boolean).map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(branch);
+  const response = await fetch(endpoint, { headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'Lunaria-App'}, signal:AbortSignal.timeout(10000) });
+  if (!response.ok) fail(response.status === 404 ? 'Dossier ou fichier introuvable' : 'GitHub indisponible (' + response.status + ')');
+  const data = await response.json();
+  const items = Array.isArray(data) ? data : [data];
+  return { items:items.map(item=>({name:item.name,path:item.path,type:item.type,size:item.size,htmlUrl:item.html_url,downloadUrl:item.download_url})) };
+});
+route('get', '/github/:owner/:repo/read', async (req) => {
+  const owner = githubPart(req.params.owner, 'Propriétaire');
+  const repoName = githubPart(req.params.repo.replace(/\.git$/i, ''), 'Dépôt');
+  const filePath = String(req.query.path || '');
+  if (!filePath || filePath.length > 500 || filePath.split('/').some(part => !part || part === '..')) fail('Chemin de fichier invalide');
+  const endpoint = 'https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repoName) + '/contents/' + filePath.split('/').map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(githubPart(req.query.ref || 'HEAD', 'Branche'));
+  const response = await fetch(endpoint, { headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'Lunaria-App'}, signal:AbortSignal.timeout(10000) });
+  if (!response.ok) fail(response.status === 404 ? 'Fichier introuvable' : 'GitHub indisponible (' + response.status + ')');
+  const data=await response.json();
+  if (Array.isArray(data) || data.type !== 'file' || data.size > 200000) fail('Ce fichier ne peut pas être affiché (limite 200 Ko)');
+  return { name:data.name, path:data.path, encoding:data.encoding, content:data.encoding === 'base64' ? Buffer.from(data.content.replace(/\\n/g,''),'base64').toString('utf8') : data.content, htmlUrl:data.html_url };
+});
+
 // ROUTES DES BOTS
 require('./bots')(app, route);
 
