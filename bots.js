@@ -34,6 +34,10 @@ function clean(s) {
       reply: String(c?.reply || '').slice(0, 1500)
     })).filter(c => c.name && c.reply),
     antiLink: !!s.antiLink, antiSpam: !!s.antiSpam,
+    welcomeChannelId: /^\\d{17,20}$/.test(String(s.welcomeChannelId||'')) ? String(s.welcomeChannelId) : '',
+    welcomeMessage: String(s.welcomeMessage||'').slice(0,1000),
+    farewellChannelId: /^\\d{17,20}$/.test(String(s.farewellChannelId||'')) ? String(s.farewellChannelId) : '',
+    farewellMessage: String(s.farewellMessage||'').slice(0,1000),
     badWords: list(s.badWords).slice(0, 100).map(w => String(w).toLowerCase().slice(0, 60)).filter(Boolean)
   };
 }
@@ -44,8 +48,25 @@ function stop(userId, slot) {
 }
 async function start(userId, slot, encrypted) {
   stop(userId, slot);
-  const client = new Client({ intents: [I.Guilds, I.GuildMessages, I.MessageContent], allowedMentions: { parse: [] } });
+  const client = new Client({ intents: [I.Guilds, I.GuildMembers, I.GuildMessages, I.MessageContent], allowedMentions: { parse: [] } });
   const recent = new Map();
+  async function sendMemberNotice(member, kind) {
+    if (!member.guild) return;
+    const rows=db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id
+      WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot);
+    for (const row of rows) {
+      let cfg; try { cfg=clean(JSON.parse(row.content)); } catch { continue; }
+      const channelId=kind==='welcome'?cfg.welcomeChannelId:cfg.farewellChannelId;
+      const template=kind==='welcome'?cfg.welcomeMessage:cfg.farewellMessage;
+      if(!channelId || !template) continue;
+      const channel=await member.guild.channels.fetch(channelId).catch(()=>null);
+      if(!channel?.isTextBased() || !channel.send) continue;
+      const message=template.replace(/\{user\}/g,member.user.username).replace(/\{server\}/g,member.guild.name);
+      await channel.send({content:message,allowedMentions:{parse:[]}}).catch(()=>{});
+    }
+  }
+  client.on('guildMemberAdd', member => sendMemberNotice(member,'welcome'));
+  client.on('guildMemberRemove', member => sendMemberNotice(member,'farewell'));
   client.on('messageCreate', async m => {
     if (m.author.bot || !m.guild) return;
     const scripts = db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id
