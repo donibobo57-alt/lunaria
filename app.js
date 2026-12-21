@@ -86,7 +86,7 @@ async function beginRegistration() {
 function readProfileImage(inputId, maxWidth, maxHeight) {
   const file=$(inputId)?.files?.[0];
   if(!file) return Promise.resolve('');
-  if(!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size>12*1024*1024) return Promise.reject(new Error('Choisis une image JPG, PNG ou WebP de moins de 12 Mo.'));
+  if(!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size>8*1024*1024) return Promise.reject(new Error('Choisis une image JPG, PNG ou WebP de moins de 8 Mo.'));
   return new Promise((resolve,reject)=>{
     const reader=new FileReader();
     reader.onerror=()=>reject(new Error('Impossible de lire cette image.'));
@@ -97,7 +97,7 @@ function readProfileImage(inputId, maxWidth, maxHeight) {
         const scale=Math.min(1,maxWidth/img.width,maxHeight/img.height), canvas=document.createElement('canvas');
         canvas.width=Math.max(1,Math.round(img.width*scale)); canvas.height=Math.max(1,Math.round(img.height*scale));
         canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
-        resolve(canvas.toDataURL('image/webp',0.72));
+        resolve(canvas.toDataURL('image/webp',0.82));
       };
       img.src=reader.result;
     };
@@ -107,14 +107,14 @@ function readProfileImage(inputId, maxWidth, maxHeight) {
 async function previewProfileFile(inputId,previewId) {
   try {
     const data=await readProfileImage(inputId,previewId.toLowerCase().includes('banner')?1600:512,previewId.toLowerCase().includes('banner')?600:512);
-    if(data) { $(previewId).src=data; $(previewId).hidden=false; say('Aperçu de l’image prêt.'); }
+    if(data) { $(previewId).src=data; $(previewId).hidden=false; }
   } catch(error) { say(error.message); }
 }
 async function completeRegistration() {
   try {
     if(!registrationDraft) return showRegister();
-    const avatar=await readProfileImage('regAvatar',480,480);
-    const banner=await readProfileImage('regBanner',1280,480);
+    const avatar=await readProfileImage('regAvatar',512,512);
+    const banner=await readProfileImage('regBanner',1600,600);
     const payload={...registrationDraft,code:$('regCode').value.trim(),avatar,banner,bio:$('regBio').value.trim(),color1:$('regColor1').value,color2:$('regColor2').value};
     const data=await api('/register/complete',payload);
     registrationDraft=null; remember(data.session); await show('Profil');
@@ -352,8 +352,8 @@ function settings() {
 
 async function saveProfile() {
   try {
-    const avatar=await readProfileImage('avatarFile',480,480);
-    const banner=await readProfileImage('bannerFile',1280,480);
+    const avatar=await readProfileImage('avatarFile',512,512);
+    const banner=await readProfileImage('bannerFile',1600,600);
     const body={name:$('name').value.trim(),handle:$('handle').value.trim(),bio:$('bio').value.trim(),avatar:avatar||me.avatar||'',banner:banner||me.banner||'',color1:$('color1').value,color2:$('color2').value};
     await api('/profile',body,'PUT');
     await show('Profil');
