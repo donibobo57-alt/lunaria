@@ -192,6 +192,7 @@ route('post', '/friends/request', (req, user) => {
   if (existing) fail(existing.status === 'accepted' ? 'Vous êtes déjà amis' : 'Une demande existe déjà');
   db.prepare('INSERT INTO friendships (requester_id, addressee_id, status, created_at) VALUES (?, ?, \'pending\', ?)')
     .run(user.id, target.id, Date.now());
+  db.prepare('INSERT INTO notifications (user_id, kind, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(target.id, 'friend', 'Nouvelle demande d’ami', user.name + ' souhaite devenir ton ami.', 'Amis', Date.now());
 });
 route('post', '/friends/:id/accept', (req, user) => {
   const result = db.prepare("UPDATE friendships SET status = 'accepted' WHERE id = ? AND addressee_id = ? AND status = 'pending'")
@@ -219,6 +220,24 @@ route('post', '/messages/:id', (req, user) => {
   if (!body || body.length > 2000) fail('Message vide ou trop long (2000 caractères maximum)');
   db.prepare('INSERT INTO private_messages (sender_id, recipient_id, body, created_at) VALUES (?, ?, ?, ?)')
     .run(user.id, other, body, Date.now());
+  db.prepare('INSERT INTO notifications (user_id, kind, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(other, 'message', 'Nouveau message privé', user.name + ' t’a envoyé un message.', 'Amis', Date.now());
+});
+
+// CENTRE DE NOTIFICATIONS
+route('get', '/notifications', (req, user) => {
+  const rows = db.prepare(`SELECT id, kind, title, body, link, created_at AS createdAt, read_at AS readAt
+    FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 50`).all(user.id);
+  return { notifications: rows, unread: rows.filter(n => !n.readAt).length };
+});
+route('post', '/notifications/read', (req, user) => {
+  const id = Number((req.body || {}).id);
+  if (!Number.isSafeInteger(id) || id < 1) fail('Notification invalide');
+  db.prepare('UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL')
+    .run(Date.now(), id, user.id);
+});
+route('post', '/notifications/read-all', (req, user) => {
+  db.prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL')
+    .run(Date.now(), user.id);
 });
 
 // PROFIL
