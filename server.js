@@ -172,7 +172,7 @@ route('post', '/login', req => {
   const body = req.body || {};
 
   const name = typeof body.name === 'string'
-    ? body.name.trim()
+    ? body.name.trim().replace(/^@/, '')
     : '';
 
   const password = body.password;
