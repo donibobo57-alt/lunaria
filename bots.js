@@ -35,9 +35,9 @@ function clean(s) {
       reply: String(c?.reply || '').slice(0, 1500)
     })).filter(c => c.name && c.reply),
     antiLink: !!s.antiLink, antiSpam: !!s.antiSpam,
-    welcomeChannelId: /^\\d{17,20}$/.test(String(s.welcomeChannelId||'')) ? String(s.welcomeChannelId) : '',
+    welcomeChannelId: /^\d{17,20}$/.test(String(s.welcomeChannelId||'')) ? String(s.welcomeChannelId) : '',
     welcomeMessage: String(s.welcomeMessage||'').slice(0,1000),
-    farewellChannelId: /^\\d{17,20}$/.test(String(s.farewellChannelId||'')) ? String(s.farewellChannelId) : '',
+    farewellChannelId: /^\d{17,20}$/.test(String(s.farewellChannelId||'')) ? String(s.farewellChannelId) : '',
     farewellMessage: String(s.farewellMessage||'').slice(0,1000),
     badWords: list(s.badWords).slice(0, 100).map(w => String(w).toLowerCase().slice(0, 60)).filter(Boolean)
   };
@@ -68,7 +68,7 @@ async function start(userId, slot, encrypted) {
       WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot);
     for (const row of rows) {
       let cfg; try { cfg=clean(JSON.parse(row.content)); } catch { continue; }
-      const channelId=kind==='welcome'?cfg.welcomeChannelId:cfg.farewellChannelId;
+    welcomeChannelId: /^\d{17,20}$/.test(String(s.welcomeChannelId||'')) ? String(s.welcomeChannelId) : '',
       const template=kind==='welcome'?cfg.welcomeMessage:cfg.farewellMessage;
       if(!channelId || !template) continue;
       const channel=await member.guild.channels.fetch(channelId).catch(()=>null);
