@@ -37,16 +37,76 @@ async function api(path, body, method = body ? 'POST' : 'GET') {
   return data;
 }
 
+let registrationDraft = null;
 function auth() {
   $('nav').innerHTML = '';
-  $('view').innerHTML = `<section><h2>Ton compte</h2>
-    <label>Pseudo<input id="n" autocomplete="username"></label>
+  $('view').innerHTML = `<section class="auth-card"><div class="auth-emblem">✦</div><h2>Bienvenue sur Lunaria</h2><p>Ton espace doux pour tes bots et tes scripts.</p>
+    <label>Pseudo ou @identifiant<input id="n" autocomplete="username" placeholder="Ton pseudo"></label>
     <label>Mot de passe</label><div class="password-wrap"><input id="p" type="password" autocomplete="current-password"><button class="password-toggle" type="button" aria-label="Afficher le mot de passe" onclick="togglePassword('p', this)">◉</button></div>
-    <button onclick="enter('login')">Se connecter</button>
-    <button class="ghost" onclick="enter('register')">Créer un compte</button></section>`;
+    <button class="auth-primary" onclick="enter('login')">Se connecter</button>
+    <button class="ghost" onclick="showRegister()">Créer un compte</button></section>`;
+}
+function showRegister() {
+  registrationDraft=null;
+  $('view').innerHTML=`<section class="auth-card"><div class="auth-emblem">♡</div><h2>Créer ton compte</h2><p>Commence par tes identifiants. Tu pourras personnaliser ton profil avant de terminer.</p>
+    <label>Email<input id="regEmail" type="email" autocomplete="email" placeholder="toi@exemple.fr"></label>
+    <label>Pseudo<input id="regName" maxlength="20" placeholder="3 à 20 caractères"></label>
+    <label>Identifiant public @<input id="regHandle" maxlength="32" placeholder="2 à 32 caractères"></label>
+    <label>Mot de passe</label><div class="password-wrap"><input id="regPassword" type="password" autocomplete="new-password"><button class="password-toggle" type="button" onclick="togglePassword('regPassword', this)">◉</button></div>
+    <button class="auth-primary" onclick="beginRegistration()">Recevoir mon code</button>
+    <button class="ghost" onclick="auth()">Retour à la connexion</button></section>`;
+}
+async function beginRegistration() {
+  const draft={email:$('regEmail').value.trim(),name:$('regName').value.trim(),handle:$('regHandle').value.trim(),password:$('regPassword').value};
+  await api('/register/start',draft);
+  registrationDraft=draft;
+  $('view').innerHTML=`<section class="auth-card"><div class="auth-emblem">✉</div><h2>Vérifie ton email</h2><p>Un code à 6 chiffres a été envoyé à <strong>${esc(draft.email)}</strong>. Il expire dans 10 minutes.</p>
+    <label>Code reçu<input id="regCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000"></label>
+    <h3>Personnalise ton profil</h3><p>Tu peux déjà choisir ton avatar, ta bannière, ta bio et tes couleurs.</p>
+    <label>Photo de profil<input id="regAvatar" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regAvatar','regAvatarPreview')"></label><img id="regAvatarPreview" class="upload-preview avatar-preview" alt="Aperçu de la photo">
+    <label>Bannière<input id="regBanner" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regBanner','regBannerPreview')"></label><img id="regBannerPreview" class="upload-preview banner-preview" alt="Aperçu de la bannière">
+    <label>Bio<textarea id="regBio" maxlength="190" placeholder="Quelques mots sur toi…"></textarea></label>
+    <div class="color-pair"><label>Couleur 1<input id="regColor1" type="color" value="#d9c7f5"></label><label>Couleur 2<input id="regColor2" type="color" value="#f3c9dc"></label></div>
+    <button class="auth-primary" onclick="completeRegistration()">Vérifier et créer mon compte</button>
+    <button class="ghost" onclick="showRegister()">Recommencer</button></section>`;
+}
+function readProfileImage(inputId, maxWidth, maxHeight) {
+  const file=$(inputId)?.files?.[0];
+  if(!file) return Promise.resolve('');
+  if(!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size>8*1024*1024) return Promise.reject(new Error('Choisis une image JPG, PNG ou WebP de moins de 8 Mo.'));
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onerror=()=>reject(new Error('Impossible de lire cette image.'));
+    reader.onload=()=>{
+      const img=new Image();
+      img.onerror=()=>reject(new Error('Image invalide.'));
+      img.onload=()=>{
+        const scale=Math.min(1,maxWidth/img.width,maxHeight/img.height), canvas=document.createElement('canvas');
+        canvas.width=Math.max(1,Math.round(img.width*scale)); canvas.height=Math.max(1,Math.round(img.height*scale));
+        canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+        resolve(canvas.toDataURL('image/webp',0.82));
+      };
+      img.src=reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+async function previewProfileFile(inputId,previewId) {
+  try {
+    const data=await readProfileImage(inputId,previewId.toLowerCase().includes('banner')?1600:512,previewId.toLowerCase().includes('banner')?600:512);
+    if(data) $(previewId).src=data;
+  } catch(error) { say(error.message); }
+}
+async function completeRegistration() {
+  if(!registrationDraft) return showRegister();
+  const avatar=await readProfileImage('regAvatar',512,512);
+  const banner=await readProfileImage('regBanner',1600,600);
+  const payload={...registrationDraft,code:$('regCode').value.trim(),avatar,banner,bio:$('regBio').value.trim(),color1:$('regColor1').value,color2:$('regColor2').value};
+  const data=await api('/register/complete',payload);
+  registrationDraft=null; remember(data.session); await show('Profil');
 }
 async function enter(kind) {
-  const data = await api('/' + kind, { name: $('n').value.trim(), password: $('p').value });
+  const data = await api('/login', { name: $('n').value.trim(), password: $('p').value });
   remember(data.session);
   show('Profil');
 }
@@ -157,7 +217,7 @@ async function profile() {
   $('view').innerHTML = `<section class="profile" style="--c1:${esc(me.color1)};--c2:${esc(me.color2)}">
     <div class="banner" id="banner"></div>
     <div class="body"><img class="avatar" src="${esc(me.avatar || 'assets/lunaria_icon.jpg')}" alt="">
-    <h2>${esc(me.name)}</h2><span class="badge">${esc(me.role)}</span><p>${esc(me.bio || 'Bienvenue sur Lunaria.')}</p>
+    <h2>${esc(me.name)}</h2><p class="profile-handle">@${esc(me.handle||me.name)}</p><span class="badge">${esc(me.role)}</span><p>${esc(me.bio || 'Bienvenue sur Lunaria.')}</p>
     <button onclick="show('Paramètres')">Modifier mon profil</button></div></section>
     <section><h2>Mes bots</h2><p>Gère tes trois emplacements depuis une page dédiée.</p><button onclick="show('Bots')">Ouvrir mes bots</button></section>
     <section><h2>Mes scripts</h2><p>Crée un script dans Lunaria ou importe une configuration JSON depuis un dépôt GitHub public.</p><button onclick="show('Scripts')">Explorer les scripts</button></section>`;
@@ -245,15 +305,16 @@ function field(id, label, value, type = 'text') {
 }
 
 function settings() {
-  $('view').innerHTML = `<section><h2>Mon profil</h2>
+  $('view').innerHTML = `<section><h2>Personnaliser mon profil</h2>
     ${field('name', 'Pseudo', me.name)}
-    ${field('bio', 'À propos de moi', me.bio)}
-    ${field('avatar', 'Photo de profil (lien https)', me.avatar)}
-    ${field('banner', 'Bannière (lien https)', me.banner)}
-    ${field('color1', 'Couleur 1', me.color1, 'color')}
-    ${field('color2', 'Couleur 2', me.color2, 'color')}
-    
-    <button onclick="saveProfile()">Enregistrer</button></section>
+    ${field('handle', 'Identifiant @ (2 à 32 caractères)', me.handle||me.name)}
+    ${field('bio', 'Bio', me.bio)}
+    <label>Photo de profil<input id="avatarFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('avatarFile','avatarPreview')"></label>
+    <img id="avatarPreview" class="upload-preview avatar-preview" src="${esc(me.avatar||'assets/lunaria_icon.jpg')}" alt="Aperçu avatar">
+    <label>Bannière<input id="bannerFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('bannerFile','bannerPreview')"></label>
+    <img id="bannerPreview" class="upload-preview banner-preview" src="${esc(me.banner||'')}" alt="Aperçu bannière" ${me.banner?'':'hidden'}>
+    <div class="color-pair"><label>Couleur 1<input id="color1" type="color" value="${esc(me.color1)}"></label><label>Couleur 2<input id="color2" type="color" value="${esc(me.color2)}"></label></div>
+    <button class="auth-primary" onclick="saveProfile()">Enregistrer mon profil</button></section>
   <section><h2>Mot de passe</h2>
     <label>Mot de passe actuel</label><div class="password-wrap"><input id="current" type="password"><button class="password-toggle" type="button" onclick="togglePassword('current', this)" aria-label="Afficher le mot de passe">◉</button></div>
     <label>Nouveau mot de passe</label><div class="password-wrap"><input id="next" type="password"><button class="password-toggle" type="button" onclick="togglePassword('next', this)" aria-label="Afficher le mot de passe">◉</button></div>
@@ -269,10 +330,11 @@ function settings() {
 }
 
 async function saveProfile() {
-  const body = {};
-  for (const k of ['name', 'bio', 'avatar', 'banner', 'color1', 'color2']) body[k] = $(k).value.trim();
-  await api('/profile', body, 'PUT');
-  await show('Paramètres');
+  const avatar=await readProfileImage('avatarFile',512,512);
+  const banner=await readProfileImage('bannerFile',1600,600);
+  const body={name:$('name').value.trim(),handle:$('handle').value.trim(),bio:$('bio').value.trim(),avatar:avatar||me.avatar||'',banner:banner||me.banner||'',color1:$('color1').value,color2:$('color2').value};
+  await api('/profile',body,'PUT');
+  await show('Profil');
   say('Profil enregistré');
 }
 async function savePassword() {
