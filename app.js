@@ -52,7 +52,7 @@ async function show(next) {
   me = await api('/me');
   $('credit').textContent = me.credit;
   $('wallpaper').style.backgroundImage = me.background ? `url("${me.background}")` : '';
-  $('nav').innerHTML = ['Profil', 'Boutique', 'Protection', 'Paramètres']
+  $('nav').innerHTML = ['Profil', 'Scripts', 'Protection', 'Paramètres']
     .map(t => `<button class="${t === page ? 'active' : ''}" onclick="show('${t}')">${t}</button>`).join('');
   if (page === 'Profil') await profile();
   else if (page === 'Paramètres') settings();
@@ -68,7 +68,7 @@ async function profile() {
     (bot.online
       ? `<section><img class="avatar" src="${esc(bot.avatar)}" alt=""><h2>${esc(bot.tag)}</h2>
          <p>En ligne<br>ID : ${esc(bot.id)}<br>Serveurs : ${bot.servers}</p>
-         <button onclick="show('Boutique')">Choisir un script</button></section>`
+         <button onclick="show('Scripts')">Choisir un script</button></section>`
       : `<section><h2>Connecte ton bot</h2>
          <label>Token du bot<input id="t" type="password" autocomplete="off"></label>
          <button onclick="connect()">Connecter le bot</button></section>`);
