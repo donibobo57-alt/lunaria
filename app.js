@@ -5,6 +5,7 @@ let notificationTimer = null;
 let botUptimeTimer = null;
 let deferredInstallPrompt = null;
 let appServiceWorker = null;
+let appBrandingCache = null;
 let chatRefreshTimer = null;
 let activeChat = null;
 const $ = id => document.getElementById(id);
@@ -159,6 +160,7 @@ async function show(next) {
   if(next!=='Bots' && botUptimeTimer){clearInterval(botUptimeTimer);botUptimeTimer=null;}
   me = await api('/me');
   $('credit').textContent = me.credit;
+  try { if(!appBrandingCache) appBrandingCache=await api('/branding'); const brand=appBrandingCache; document.title=brand.name||'Lunaria'; const brandTitle=document.querySelector('.brand h1'); if(brandTitle)brandTitle.textContent=brand.name||'Lunaria'; const logo=document.querySelector('.brand-mark img'); if(logo)logo.src=brand.icon+'?v=1'; if(brand.background)$('wallpaper').style.backgroundImage='url("'+brand.background+'")'; } catch {}
   // Le logo officiel reste réservé à l'identité de l'application ; le fond est indépendant.
   $('nav').innerHTML = ['Profil', 'Bots', 'Amis', 'GitHub', 'Scripts', 'Protection', 'Paramètres']
     .map(t => `<button type="button" class="${t === page ? 'active' : ''}" aria-current="${t === page ? 'page' : 'false'}" onclick="show('${t}')">${t}</button>`).join('');
@@ -363,12 +365,7 @@ function settings() {
       <div class="settings-action"><div><strong>Notifications</strong><small>Demandes d’amis et messages reçus.</small></div><button class="ghost notification-button" type="button" onclick="showNotifications()">Ouvrir <span id="notificationCount" hidden></span></button></div>
       <div class="settings-action"><div><strong>Installer Lunaria</strong><small>Ajouter Lunaria à ton écran d’accueil.</small></div><button class="ghost" type="button" onclick="installLunaria()">Installer</button></div>
       <div class="settings-action"><div><strong>Mises à jour</strong><small>Charger la dernière version du site et de l’application.</small></div><button class="ghost" type="button" onclick="updateLunaria()">Vérifier</button></div>
-      <div class="settings-backup">
-        <strong>Sauvegarde du profil</strong>
-        <p>Cette sauvegarde contient ton pseudo, ta bio, ta photo, ta bannière et tes couleurs. Elle ne contient pas les mots de passe, les sessions ni les jetons des bots. Les comptes et les données partagées restent stockés sur le serveur.</p>
-        <button class="auth-primary" type="button" onclick="downloadProfileBackup()">Télécharger ma sauvegarde</button>
-        <label>Restaurer une sauvegarde de profil<input type="file" accept="application/json,.json" onchange="restoreProfileBackup(this)"></label>
-      </div>
+
     </section>
     <section class="settings-section">
       <div class="settings-heading"><span class="settings-icon">⌑</span><div><h2>Sécurité du compte</h2><p>Garde ton compte protégé avec un mot de passe solide.</p></div></div>
@@ -379,7 +376,7 @@ function settings() {
     </section>` +
   (me.role === 'owner' ? `<section class="settings-section owner-settings">
     <div class="settings-heading"><span class="settings-icon">◆</span><div><h2>Administration Owner</h2><p>Outils réservés au propriétaire de Lunaria.</p></div></div>
-    ${field('member', 'Pseudo du membre', '')}
+    <button class="auth-primary" onclick="ownerConsole()">Ouvrir le centre de contrôle Owner</button>${field('member', 'Pseudo du membre', '')}
     <div class="settings-action"><div><strong>Rôle administrateur</strong><small>Autoriser un membre à gérer la communauté.</small></div><button class="ok" onclick="setRole(true)">Nommer admin</button></div>
     <button class="ghost" onclick="setRole(false)">Retirer les droits admin</button>
   </section>` : '') +
@@ -389,6 +386,41 @@ function settings() {
   </section>`;
 }
 
+async function ownerConsole() {
+  if(me?.role!=='owner') return say('Réservé à l’Owner.');
+  try {
+    const data=await api('/owner/console'); const b=data.branding||{}, p=data.protection||{};
+    $('view').innerHTML='<section class="settings-hero"><span class="badge">OWNER</span><h2>Centre de contrôle</h2><p>Personnalise Lunaria, surveille les protections et gère les sauvegardes sans manipuler de fichiers.</p></section>' +
+      '<section class="settings-section"><div class="settings-heading"><span class="settings-icon">✦</span><div><h2>Identité visuelle</h2><p>Fond et icône de l’application.</p></div></div>' +
+      '<label>Nom de l’application<input id="ownerAppName" maxlength="32" value="'+esc(b.name||'Lunaria')+'"></label>' +
+      '<label>Icône de l’application<input id="ownerIconFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewOwnerImage(\'ownerIconFile\',\'ownerIconPreview\')"></label><img id="ownerIconPreview" class="owner-image-preview" src="'+esc(b.icon||'/branding/icon')+'" alt="Aperçu de l’icône">' +
+      '<label>Fond de l’application<input id="ownerBackgroundFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewOwnerImage(\'ownerBackgroundFile\',\'ownerBackgroundPreview\')"></label><img id="ownerBackgroundPreview" class="owner-background-preview" '+(b.background?'src="'+esc(b.background)+'"':'hidden')+' alt="Aperçu du fond">' +
+      '<button class="auth-primary" onclick="saveOwnerAppearance()">Enregistrer l’apparence</button></section>' +
+      '<section class="settings-section"><div class="settings-heading"><span class="settings-icon">🛡</span><div><h2>Protection</h2><p>Détecter les arrivées massives et les comptes bots.</p></div></div>' +
+      '<label class="owner-toggle"><input id="ownerAntiRaid" type="checkbox" '+(p.antiRaid?'checked':'')+'> Détection des arrivées massives</label>' +
+      '<label class="owner-toggle"><input id="ownerAntiBot" type="checkbox" '+(p.antiBot?'checked':'')+'> Alerte lors de l’arrivée de comptes bots</label>' +
+      '<label>Seuil d’arrivées<input id="ownerRaidLimit" type="number" min="3" max="30" value="'+(p.joinLimit||8)+'"></label><label>Fenêtre de détection (secondes)<input id="ownerRaidWindow" type="number" min="5" max="120" value="'+(p.windowSeconds||20)+'"></label>' +
+      '<p class="settings-note">Lunaria envoie une alerte dans le salon système lorsqu’un pic d’arrivées est détecté. Les comptes bots déclenchent une alerte et ne reçoivent pas le message de bienvenue. Aucun membre n’est expulsé automatiquement.</p><button onclick="saveOwnerProtection()">Enregistrer la protection</button></section>' +
+      '<section class="settings-section"><div class="settings-heading"><span class="settings-icon">↻</span><div><h2>Sauvegardes automatiques</h2><p>Comptes et données Lunaria.</p></div></div>' +
+      '<p>Les sauvegardes incluent profils, comptes, amis, messages, scripts, réglages et jetons de bots chiffrés. Les mots de passe restent hachés.</p>' +
+      '<label>Fréquence<select id="ownerBackupInterval"><option value="1" '+(data.intervalHours===1?'selected':'')+'>Toutes les heures</option><option value="6" '+((data.intervalHours||6)===6?'selected':'')+'>Toutes les 6 heures</option><option value="12" '+(data.intervalHours===12?'selected':'')+'>Toutes les 12 heures</option><option value="24" '+(data.intervalHours===24?'selected':'')+'>Toutes les 24 heures</option></select></label>' +
+      '<div class="backup-status"><strong>'+data.backups.length+' sauvegarde(s) conservée(s)</strong><small>'+(data.backups[0]?'Dernière sauvegarde : '+new Date(data.backups[0].createdAt).toLocaleString():'Aucune sauvegarde')+'</small><small>'+(data.storage==='ephemeral'?'Attention : stockage temporaire, les sauvegardes peuvent disparaître lors d’un redéploiement.':'Stockage configuré.')+'</small></div>' +
+      '<div class="owner-actions"><button class="auth-primary" onclick="saveOwnerBackupSettings()">Enregistrer la fréquence</button><button onclick="createOwnerBackup()">Créer une sauvegarde maintenant</button><button class="ghost" onclick="restoreLatestOwnerBackup()">Restaurer la plus récente</button></div></section>' +
+      '<section class="settings-footer"><button class="ghost" onclick="show(\'Paramètres\')">Retour aux paramètres</button></section>';
+  } catch(e) { say(e.message||'Impossible de charger le centre Owner.'); }
+}
+async function previewOwnerImage(inputId,previewId) { try { const data=await readProfileImage(inputId,previewId==='ownerBackgroundPreview'?1600:512,previewId==='ownerBackgroundPreview'?1000:512); if(data){$(previewId).src=data;$(previewId).hidden=false;} } catch(e){say(e.message);} }
+async function saveOwnerAppearance() {
+  try { const current=await api('/owner/console'); const icon=await readProfileImage('ownerIconFile',512,512); const background=await readProfileImage('ownerBackgroundFile',1600,1000);
+    await api('/owner/console',{branding:{name:$('ownerAppName').value.trim(),icon:icon||current.branding.icon,background:background||current.branding.background},protection:current.protection,intervalHours:current.intervalHours},'PUT');
+    appBrandingCache={name:$('ownerAppName').value.trim()||'Lunaria',background:background||current.branding.background,icon:'/branding/icon'}; document.title=appBrandingCache.name; const brandTitle=document.querySelector('.brand h1'); if(brandTitle)brandTitle.textContent=appBrandingCache.name; const logo=document.querySelector('.brand-mark img'); if(logo)logo.src='/branding/icon?v='+Date.now(); if(background)$('wallpaper').style.backgroundImage='url("'+background+'")'; if(icon){const f=document.querySelector('link[rel="icon"]');if(f)f.href='/branding/icon?v='+Date.now();}
+    say('Apparence enregistrée.');
+  } catch(e){say(e.message||'Impossible de sauvegarder l’apparence.');}
+}
+async function saveOwnerProtection() { try { const current=await api('/owner/console'); await api('/owner/console',{branding:current.branding,protection:{antiRaid:$('ownerAntiRaid').checked,antiBot:$('ownerAntiBot').checked,joinLimit:Number($('ownerRaidLimit').value),windowSeconds:Number($('ownerRaidWindow').value)},intervalHours:current.intervalHours},'PUT');say('Réglages de protection enregistrés.'); } catch(e){say(e.message||'Erreur de protection.');} }
+async function saveOwnerBackupSettings() { try { const current=await api('/owner/console'); await api('/owner/console',{branding:current.branding,protection:current.protection,intervalHours:Number($('ownerBackupInterval').value)},'PUT');say('Fréquence de sauvegarde enregistrée.'); } catch(e){say(e.message||'Erreur de sauvegarde.');} }
+async function createOwnerBackup() { try { const r=await api('/owner/backups',{});say(r.ok?'Sauvegarde créée : '+r.name:r.message||'Sauvegarde impossible');await ownerConsole(); } catch(e){say(e.message||'Sauvegarde impossible.');} }
+async function restoreLatestOwnerBackup() { if(!confirm('Restaurer la sauvegarde la plus récente ? Les données actuelles seront remplacées.'))return;try{await api('/owner/backups/restore-latest',{});remember('');say('Restauration terminée. Reconnecte-toi.');location.reload();}catch(e){say(e.message||'Restauration impossible.');} }
 async function downloadProfileBackup() {
   try {
     const backup = await api('/profile/export');

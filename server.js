@@ -4,6 +4,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const path = require('path');
+const fs = require('fs');
 const { db, hashPassword } = require('./db');
 
 const app = express();
@@ -277,7 +278,8 @@ route('get', '/me', (req, user) => {
   return {
     ...profile,
     hasToken: Boolean(token),
-    credit: setting ? setting.value : ''
+    credit: setting ? setting.value : '',
+    appName: readSetting('app_name','Lunaria')
   };
 });
 
@@ -333,6 +335,55 @@ route('put', '/password', (req, user) => {
   return openSession(user.id);
 });
 
+// OWNER : sauvegardes complètes et réglages globaux de Lunaria.
+const BACKUP_DIR = process.env.BACKUP_DIR || path.join(__dirname, 'backups');
+const BACKUP_TABLES = ['users','scripts','bot_slots','bot_installs','installs','sessions','friendships','private_messages','settings','notifications'];
+let backupRunning = false;
+function ownerOnly(user) { if (!user || user.role !== 'owner') fail('Réservé à l’Owner'); }
+function readSetting(key, fallback) { const row=db.prepare('SELECT value FROM settings WHERE key=?').get(key); return row ? row.value : fallback; }
+function writeSetting(key,value) { db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,value); }
+function listBackups() {
+  fs.mkdirSync(BACKUP_DIR,{recursive:true});
+  return fs.readdirSync(BACKUP_DIR).filter(name=>/^lunaria-full-\d{8}T\d{6}Z\.json$/.test(name)).map(name=>{const file=path.join(BACKUP_DIR,name),stat=fs.statSync(file);return {name,createdAt:stat.mtime.toISOString(),size:stat.size};}).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+}
+function createFullBackup(reason='manual') {
+  if(backupRunning) return {ok:false,message:'Une sauvegarde est déjà en cours.'}; backupRunning=true;
+  try { fs.mkdirSync(BACKUP_DIR,{recursive:true}); const tables={}; for(const table of BACKUP_TABLES) tables[table]=db.prepare('SELECT * FROM "'+table+'"').all();
+    const snapshot={format:'lunaria-full-v1',createdAt:new Date().toISOString(),reason,tables};
+    const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z'); const name='lunaria-full-'+stamp+'.json';
+    fs.writeFileSync(path.join(BACKUP_DIR,name),JSON.stringify(snapshot),{mode:0o600,flag:'wx'});
+    const files=listBackups(); for(const old of files.slice(12)) fs.unlinkSync(path.join(BACKUP_DIR,old.name));
+    lastAutomaticBackup=Date.now();
+    return {ok:true,name,createdAt:snapshot.createdAt,size:fs.statSync(path.join(BACKUP_DIR,name)).size};
+  } finally { backupRunning=false; }
+}
+function restoreLatestBackup() {
+  const latest=listBackups()[0]; if(!latest) fail('Aucune sauvegarde disponible.');
+  const snapshot=JSON.parse(fs.readFileSync(path.join(BACKUP_DIR,latest.name),'utf8'));
+  if(snapshot.format!=='lunaria-full-v1'||!snapshot.tables||BACKUP_TABLES.some(t=>!Array.isArray(snapshot.tables[t]))) fail('Sauvegarde invalide.');
+  const order=['users','scripts','bot_slots','bot_installs','installs','sessions','friendships','private_messages','settings','notifications'];
+  db.pragma('foreign_keys = OFF');
+  try { db.transaction(()=>{for(const table of [...order].reverse()) db.prepare('DELETE FROM "'+table+'"').run();
+    for(const table of order){const columns=db.prepare('PRAGMA table_info("'+table+'")').all().map(c=>c.name);
+      for(const row of snapshot.tables[table]){const keys=Object.keys(row).filter(k=>columns.includes(k));if(!keys.length)continue;
+        db.prepare('INSERT INTO "'+table+'" ('+keys.map(k=>'"'+k+'"').join(',')+') VALUES ('+keys.map(()=>'?').join(',')+')').run(...keys.map(k=>row[k]));}
+    }} )();
+  } finally { db.pragma('foreign_keys = ON'); }
+  return {name:latest.name,createdAt:latest.createdAt};
+}
+route('get','/branding',(req,user)=>({name:readSetting('app_name','Lunaria'),background:readSetting('app_background',''),icon:'/branding/icon'}));
+route('get','/owner/console',(req,user)=>{ownerOnly(user);return {branding:{name:readSetting('app_name','Lunaria'),background:readSetting('app_background',''),icon:readSetting('app_icon','')},protection:{antiRaid:readSetting('anti_raid','true')==='true',antiBot:readSetting('anti_bot','true')==='true',joinLimit:Number(readSetting('raid_join_limit','8'))||8,windowSeconds:Number(readSetting('raid_window_seconds','20'))||20},backups:listBackups(),intervalHours:Number(readSetting('backup_interval_hours','6'))||6,storage:process.env.DB_PATH?'configured':'ephemeral'};});
+route('put','/owner/console',(req,user)=>{ownerOnly(user);const b=req.body||{},brand=b.branding||{},p=b.protection||{};const name=String(brand.name||'Lunaria').trim().slice(0,32);if(!name)fail('Nom invalide.');
+  const image=v=>{if(!v)return '';if(typeof v!=='string'||v.length>3800000||!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(v))fail('Image invalide ou trop volumineuse.');return v;};
+  const interval=Number(b.intervalHours);if(![1,6,12,24].includes(interval))fail('Fréquence invalide.');
+  writeSetting('app_name',name);writeSetting('app_background',image(brand.background));writeSetting('app_icon',image(brand.icon));
+  writeSetting('anti_raid',p.antiRaid?'true':'false');writeSetting('anti_bot',p.antiBot?'true':'false');writeSetting('raid_join_limit',String(Math.max(3,Math.min(30,Number(p.joinLimit)||8))));writeSetting('raid_window_seconds',String(Math.max(5,Math.min(120,Number(p.windowSeconds)||20))));writeSetting('backup_interval_hours',String(interval));return {ok:true};
+});
+route('post','/owner/backups',(req,user)=>{ownerOnly(user);return createFullBackup('manual');});
+route('post','/owner/backups/restore-latest',(req,user)=>{ownerOnly(user);return {ok:true,...restoreLatestBackup(),relogin:true};});
+let lastAutomaticBackup=(()=>{const latest=listBackups()[0];return latest?Date.parse(latest.createdAt):0;})();
+setInterval(()=>{try{const interval=(Number(readSetting('backup_interval_hours','6'))||6)*3600000;if(Date.now()-lastAutomaticBackup>=interval){const r=createFullBackup('automatic');if(r.ok)lastAutomaticBackup=Date.now();}}catch(e){console.error('[Lunaria] Sauvegarde auto échouée:',e.message);}},60000).unref?.();
+setTimeout(()=>{try{if(!listBackups().length){const r=createFullBackup('automatic');if(r.ok)lastAutomaticBackup=Date.now();}}catch(e){console.error('[Lunaria] Première sauvegarde impossible:',e.message);}},30000).unref?.();
 // MODIFIER LE CRÉDIT
 route('put', '/credit', (req, user) => {
   if (user.role !== 'owner') {
@@ -449,7 +500,9 @@ const publicFiles = {
   '/sw.js': 'sw.js'
 };
 
-app.get(Object.keys(publicFiles), (req, res, next) => {
+app.get('/branding/icon',(req,res)=>{const data=readSetting('app_icon','');const m=data.match(/^data:image\/(jpeg|png|webp);base64,(.+)$/);if(!m)return res.sendFile(path.join(__dirname,'assets/lunaria_icon.jpg'));res.type(m[1]).send(Buffer.from(m[2],'base64'));});
+app.get('/manifest.json',(req,res)=>{const name=readSetting('app_name','Lunaria');res.json({id:'/',name,short_name:name,description:'Ton espace bots et scripts Discord.',lang:'fr',start_url:'/',scope:'/',display:'standalone',orientation:'portrait',background_color:'#191626',theme_color:'#191626',icons:[{src:'/branding/icon',sizes:'512x512',purpose:'any maskable'}]});});
+app.get(Object.keys(publicFiles).filter(p=>p!=='/manifest.json'), (req, res, next) => {
   const file = publicFiles[req.path];
 
   if (!file) return next();
