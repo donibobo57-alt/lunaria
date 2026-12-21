@@ -372,14 +372,29 @@ function settings() {
 }
 
 async function saveProfile() {
+  const button=document.querySelector('#view button.auth-primary');
+  if(button) { button.disabled=true; button.textContent='Enregistrement…'; }
   try {
     const avatar=await readProfileImage('avatarFile',480,480);
     const banner=await readProfileImage('bannerFile',1280,480);
-    const body={name:$('name').value.trim(),handle:$('handle').value.trim(),bio:$('bio').value.trim(),avatar:avatar||me.avatar||'',banner:banner||me.banner||'',color1:me.color1||'#b9a6e0',color2:me.color2||'#f4b6c8'};
+    const body={
+      name:$('name').value.trim(),
+      handle:$('handle').value.trim().replace(/^@/,'').toLowerCase(),
+      bio:$('bio').value.trim(),
+      avatar:avatar||me.avatar||'',
+      banner:banner||me.banner||'',
+      color1:me.color1||'#b9a6e0',
+      color2:me.color2||'#f4b6c8'
+    };
     await api('/profile',body,'PUT');
-    await show('Profil');
-    say('Profil enregistré');
-  } catch(error) { say(error.message || 'Impossible d’enregistrer le profil.'); }
+    me=await api('/me');
+    await profile();
+    say('Profil enregistré sur ton compte.');
+  } catch(error) {
+    say(error.message || 'Impossible d’enregistrer le profil. Vérifie les champs et réessaie.');
+  } finally {
+    if(button) { button.disabled=false; button.textContent='Enregistrer mon profil'; }
+  }
 }
 async function savePassword() {
   const data = await api('/password', { current: $('current').value, next: $('next').value }, 'PUT');
