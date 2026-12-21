@@ -41,3 +41,19 @@ L’import GitHub privé et l’écriture/push vers GitHub ne sont pas intégré
 ## Vérification
 
 Le workflow GitHub Actions vérifie la syntaxe JavaScript et l’initialisation du schéma SQLite. Le endpoint /health confirme que le processus web répond ; il ne remplace pas un test complet des connexions Discord ou des actions utilisateur.
+
+## Vérification email à l'inscription
+
+L'inscription des membres utilise un code à 6 chiffres envoyé par Resend. Dans les variables d'environnement du service Render, configure :
+
+- `RESEND_API_KEY` : clé API Resend.
+- `EMAIL_FROM` : expéditeur vérifié dans Resend, par exemple `Lunaria <noreply@ton-domaine.fr>`.
+- `EMAIL_CODE_SECRET` : secret aléatoire long réservé au hachage des codes (si absent, `SECRET` est utilisé).
+
+Sans ces variables, l'inscription indique que l'envoi email n'est pas configuré. Le compte owner existant continue de se connecter normalement sans email. Les administrateurs sont créés depuis le compte owner.
+
+Les codes expirent après 10 minutes, sont limités à cinq essais et une nouvelle demande est espacée d'au moins une minute. Les images de profil et bannières sont redimensionnées dans le navigateur avant leur stockage.
+
+## Packs de scripts regroupés
+
+Au démarrage, les anciens scripts par défaut de l'owner sont regroupés et leurs associations sont transférées vers deux packs : **Lunaria Bot** et **Lunaria Protect**. Les scripts personnalisés des autres utilisateurs ne sont pas supprimés. Chaque script accepte au maximum 100 commandes.
