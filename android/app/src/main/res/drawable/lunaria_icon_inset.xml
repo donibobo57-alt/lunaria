@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <inset xmlns:android="http://schemas.android.com/apk/res/android"
     android:drawable="@drawable/lunaria_icon"
-    android:insetLeft="4%"
-    android:insetTop="4%"
-    android:insetRight="4%"
-    android:insetBottom="4%" />
+    android:insetLeft="20%"
+    android:insetTop="20%"
+    android:insetRight="20%"
+    android:insetBottom="20%" />
