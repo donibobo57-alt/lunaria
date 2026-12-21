@@ -344,13 +344,13 @@ function readSetting(key, fallback) { const row=db.prepare('SELECT value FROM se
 function writeSetting(key,value) { db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,value); }
 function listBackups() {
   fs.mkdirSync(BACKUP_DIR,{recursive:true});
-  return fs.readdirSync(BACKUP_DIR).filter(name=>/^lunaria-full-\\d{8}T\\d{6}Z\\.json$/.test(name)).map(name=>{const file=path.join(BACKUP_DIR,name),stat=fs.statSync(file);return {name,createdAt:stat.mtime.toISOString(),size:stat.size};}).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+  return fs.readdirSync(BACKUP_DIR).filter(name=>/^lunaria-full-\d{8}T\d{6}Z\.json$/.test(name)).map(name=>{const file=path.join(BACKUP_DIR,name),stat=fs.statSync(file);return {name,createdAt:stat.mtime.toISOString(),size:stat.size};}).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
 }
 function createFullBackup(reason='manual') {
   if(backupRunning) return {ok:false,message:'Une sauvegarde est déjà en cours.'}; backupRunning=true;
   try { fs.mkdirSync(BACKUP_DIR,{recursive:true}); const tables={}; for(const table of BACKUP_TABLES) tables[table]=db.prepare('SELECT * FROM "'+table+'"').all();
     const snapshot={format:'lunaria-full-v1',createdAt:new Date().toISOString(),reason,tables};
-    const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\\.\\d{3}Z$/,'Z'); const name='lunaria-full-'+stamp+'.json';
+    const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z'); const name='lunaria-full-'+stamp+'.json';
     fs.writeFileSync(path.join(BACKUP_DIR,name),JSON.stringify(snapshot),{mode:0o600,flag:'wx'});
     const files=listBackups(); for(const old of files.slice(12)) fs.unlinkSync(path.join(BACKUP_DIR,old.name));
     return {ok:true,name,createdAt:snapshot.createdAt,size:fs.statSync(path.join(BACKUP_DIR,name)).size};
@@ -372,7 +372,7 @@ function restoreLatestBackup() {
 }
 route('get','/owner/console',(req,user)=>{ownerOnly(user);return {branding:{name:readSetting('app_name','Lunaria'),background:readSetting('app_background',''),icon:readSetting('app_icon','')},protection:{antiRaid:readSetting('anti_raid','true')==='true',antiBot:readSetting('anti_bot','true')==='true',joinLimit:Number(readSetting('raid_join_limit','8'))||8,windowSeconds:Number(readSetting('raid_window_seconds','20'))||20},backups:listBackups(),intervalHours:Number(readSetting('backup_interval_hours','6'))||6,storage:process.env.DB_PATH?'configured':'ephemeral'};});
 route('put','/owner/console',(req,user)=>{ownerOnly(user);const b=req.body||{},brand=b.branding||{},p=b.protection||{};const name=String(brand.name||'Lunaria').trim().slice(0,32);if(!name)fail('Nom invalide.');
-  const image=v=>{if(!v)return '';if(typeof v!=='string'||v.length>3800000||!/^data:image\\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(v))fail('Image invalide ou trop volumineuse.');return v;};
+  const image=v=>{if(!v)return '';if(typeof v!=='string'||v.length>3800000||!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(v))fail('Image invalide ou trop volumineuse.');return v;};
   const interval=Number(b.intervalHours);if(![1,6,12,24].includes(interval))fail('Fréquence invalide.');
   writeSetting('app_name',name);writeSetting('app_background',image(brand.background));writeSetting('app_icon',image(brand.icon));
   writeSetting('anti_raid',p.antiRaid?'true':'false');writeSetting('anti_bot',p.antiBot?'true':'false');writeSetting('raid_join_limit',String(Math.max(3,Math.min(30,Number(p.joinLimit)||8))));writeSetting('raid_window_seconds',String(Math.max(5,Math.min(120,Number(p.windowSeconds)||20))));writeSetting('backup_interval_hours',String(interval));return {ok:true};
