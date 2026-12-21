@@ -22,9 +22,15 @@ function decrypt(value) {
 function clean(s) {
   if (!s || typeof s !== 'object' || Array.isArray(s)) throw new Error('Configuration de script invalide');
   const list = v => Array.isArray(v) ? v : [];
+  const commands = list(s.commands);
+  if (commands.length > 100) throw new Error('Un script peut contenir 100 commandes maximum');
   return {
-    commands: list(s.commands).slice(0, 30).map(c => ({
+    category: String(s.category || 'Communauté').trim().slice(0, 40),
+    icon: String(s.icon || '✨').trim().slice(0, 8),
+    commands: commands.map(c => ({
       name: String(c?.name || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 30),
+      description: String(c?.description || '').trim().slice(0, 240),
+      question: String(c?.question || '').trim().slice(0, 500),
       reply: String(c?.reply || '').slice(0, 1500)
     })).filter(c => c.name && c.reply),
     antiLink: !!s.antiLink, antiSpam: !!s.antiSpam,
@@ -150,6 +156,20 @@ module.exports = (app, route) => {
     const visibility=req.body.visibility==='private'?'private':'community';
     db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,?,?)')
       .run(user.id,String(title).slice(0,60),String(description).slice(0,300),type==='protect'?'protect':'bot',JSON.stringify(config),visibility==='private'||user.role!=='member'?1:0,visibility);
+  });
+  route('put', '/scripts/:id', (req,user) => {
+    const id=Number(req.params.id), body=req.body||{};
+    const current=db.prepare('SELECT * FROM scripts WHERE id=? AND author_id=?').get(id,user.id);
+    if(!current) throw new Error('Script introuvable ou accès refusé');
+    if(!body.title || !body.description) throw new Error('Titre et description obligatoires');
+    const config=clean(body.content);
+    const visibility=body.visibility==='private'?'private':'community';
+    db.prepare('UPDATE scripts SET title=?,description=?,content=?,visibility=?,approved=? WHERE id=? AND author_id=?')
+      .run(String(body.title).trim().slice(0,60),String(body.description).trim().slice(0,300),JSON.stringify(config),visibility,visibility==='private'||user.role!=='member'?1:0,id,user.id);
+  });
+  route('delete', '/scripts/:id', (req,user) => {
+    const result=db.prepare('DELETE FROM scripts WHERE id=? AND author_id=?').run(Number(req.params.id),user.id);
+    if(!result.changes) throw new Error('Script introuvable ou accès refusé');
   });
   route('post', '/scripts/import-github', async (req,user) => {
     const {repoUrl,filePath,title,description,type}=req.body||{};
