@@ -220,10 +220,11 @@ async function setRole(admin) {
   say('Rôle modifié');
 }
 async function forget() {
-  await api('/bot', null, 'DELETE');
-  say('Token supprimé');
+  await show('Bots');
+  say('Gère tes trois emplacements depuis la page Bots.');
 }
-function logout() {
+async function logout() {
+  try { await api('/logout', {}, 'POST'); } catch {}
   remember('');
   location.reload();
 }
@@ -256,6 +257,7 @@ async function shop(type) {
       ${field('ghTitle','Titre du script','')}
       ${field('ghDesc','Description','')}
     </div>
+    <label>Publication<select id="visibility"><option value="community">Publier dans la communauté</option><option value="private">Garder dans mes scripts personnels</option></select></label>
     <button onclick="publish('${type}')">Créer le script</button>
   </section>`;
 }
@@ -277,13 +279,13 @@ async function publish(type) {
   if ($('scriptSource')?.value === 'github') {
     await api('/scripts/import-github', {
       repoUrl:$('repoUrl').value.trim(), filePath:$('repoFile').value.trim(),
-      title:$('ghTitle').value.trim(), description:$('ghDesc').value.trim(), type
+      title:$('ghTitle').value.trim(), description:$('ghDesc').value.trim(), type, visibility:$('visibility').value
     });
   } else {
     let content;
     try { content = JSON.parse($('code').value); }
     catch { return say('La configuration JSON contient une erreur'); }
-    await api('/scripts', { type, content, title: $('title').value, description: $('desc').value });
+    await api('/scripts', { type, content, title: $('title').value, description: $('desc').value, visibility:$('visibility').value });
   }
   await show(page);
   say(me.role === 'member' ? 'Script envoyé aux admins' : 'Script créé');
