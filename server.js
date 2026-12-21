@@ -38,6 +38,9 @@ function route(method, routePath, handler, open = false) {
       if (!open && !user) {
         return res.status(401).json({ error: 'Connecte-toi' });
       }
+      if (!open && user && readSetting('app_locked','false')==='true' && user.role!=='owner' && routePath!=='/logout') {
+        return res.status(423).json({ error: 'Lunaria est en mode maintenance. Seul l’Owner peut accéder à l’application pour le moment.' });
+      }
 
       const result = await handler(req, user);
       return res.json(result || { ok: true });
@@ -111,6 +114,7 @@ function samePassword(password, user) {
 
 // INSCRIPTION SANS VERIFICATION EMAIL : mot de passe robuste + session directe.
 route('post', '/register', req => {
+  if(readSetting('app_locked','false')==='true') fail('Lunaria est en mode maintenance : les inscriptions sont suspendues.');
   const now = Date.now(), ip = req.ip || 'unknown';
   const recent = (registrationAttempts.get(ip) || []).filter(time => now - time < 60 * 60 * 1000);
   if (recent.length >= 8) fail('Trop de demandes depuis cette connexion. Réessaie plus tard.');
@@ -166,6 +170,7 @@ route('post', '/login', req => {
     fail('Identifiants incorrects');
   }
 
+  if(readSetting('app_locked','false')==='true' && user.role!=='owner') fail('Lunaria est en mode maintenance. Seul l’Owner peut se connecter.');
   attempts.delete(key);
 
   return openSession(user.id);
