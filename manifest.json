@@ -15,7 +15,7 @@
       "src": "/assets/lunaria_icon.jpg",
       "sizes": "512x512",
       "type": "image/jpeg",
-      "purpose": "any"
+      "purpose": "any maskable"
     }
   ]
 }
