@@ -173,7 +173,7 @@ module.exports = (app, route) => {
       .run(user.id,String(title).slice(0,60),String(description).slice(0,300),type==='protect'?'protect':'bot',JSON.stringify(config),visibility==='private'||user.role!=='member'?1:0,visibility);
   });
   route('post', '/scripts/:id/install', (req,user) => {
-    if(!db.prepare('SELECT 1 FROM scripts WHERE id=? AND approved=1').get(req.params.id)) throw new Error('Script indisponible');
+    if(!db.prepare("SELECT 1 FROM scripts WHERE id=? AND approved=1 AND (visibility='community' OR author_id=?)").get(req.params.id,user.id)) throw new Error('Script indisponible');
     db.prepare('INSERT OR IGNORE INTO installs VALUES(?,?)').run(user.id,req.params.id);
   });
   route('delete', '/scripts/:id/install', (req,user) => db.prepare('DELETE FROM installs WHERE user_id=? AND script_id=?').run(user.id,req.params.id));
