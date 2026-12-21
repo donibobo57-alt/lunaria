@@ -5,6 +5,8 @@ let notificationTimer = null;
 let botUptimeTimer = null;
 let deferredInstallPrompt = null;
 let appServiceWorker = null;
+let chatRefreshTimer = null;
+let activeChat = null;
 const $ = id => document.getElementById(id);
 const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
@@ -152,6 +154,8 @@ async function markAllNotificationsRead() {
 }
 
 async function show(next) {
+  if(chatRefreshTimer){clearInterval(chatRefreshTimer);chatRefreshTimer=null;}
+  activeChat=null;
   page = next;
   if(next!=='Bots' && botUptimeTimer){clearInterval(botUptimeTimer);botUptimeTimer=null;}
   me = await api('/me');
@@ -211,14 +215,33 @@ async function removeFriend(id) {
   await friends();
 }
 async function openChat(id, name) {
+  if(chatRefreshTimer){clearInterval(chatRefreshTimer);chatRefreshTimer=null;}
+  activeChat={id,name};
   const data = await api(`/messages/${id}`);
   $('view').innerHTML = `
-    <section class="chat-head"><button class="ghost" onclick="show('Amis')">← Amis</button><h2>${esc(name)}</h2><small>Conversation privée entre amis</small></section>
+    <section class="chat-head"><button class="ghost" onclick="show('Amis')">← Amis</button><h2>${esc(name)}</h2><small>Conversation privée entre amis · actualisation automatique</small></section>
     <section class="private-chat" id="chatMessages">
-      ${data.messages.map(m => `<div class="message ${m.senderId === me.id ? 'mine' : ''}"><p>${esc(m.body)}</p><small>${new Date(m.createdAt).toLocaleString()}</small></div>`).join('') || '<p>Début de votre conversation.</p>'}
+      ${data.messages.map(m => `<div class="message ${m.senderId === me.id ? 'mine' : ''}" data-message-id="${m.id}"><p>${esc(m.body)}</p><small>${new Date(m.createdAt).toLocaleString()}</small></div>`).join('') || '<p>Début de votre conversation.</p>'}
     </section>
-    <section class="chat-compose"><textarea id="messageBody" rows="2" maxlength="2000" placeholder="Écris un message privé…"></textarea>
-      <button onclick="sendMessage(${id}, '${esc(name)}')">Envoyer</button></section>`;
+    <section class="chat-compose"><textarea id="messageBody" rows="2" maxlength="2000" placeholder="Écris un message privé…" onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();sendMessage(${id}, '${esc(name)}')}"></textarea>
+      <div class="chat-actions"><small>Ctrl + Entrée pour envoyer</small><button onclick="sendMessage(${id}, '${esc(name)}')">Envoyer</button></div></section>`;
+  const box=$('chatMessages'); if(box) box.scrollTop=box.scrollHeight;
+  chatRefreshTimer=setInterval(()=>refreshChatMessages(id),6000);
+}
+async function refreshChatMessages(id) {
+  if(!activeChat || activeChat.id!==id || page!=='Amis' && !document.getElementById('chatMessages')) return;
+  try {
+    const data=await api(`/messages/${id}`);
+    const box=$('chatMessages'); if(!box) return;
+    const latest=Number(box.lastElementChild?.dataset?.messageId||0);
+    const newest=data.messages.length?data.messages[data.messages.length-1].id:0;
+    if(newest<=latest) return;
+    const nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<90;
+    const draft=$('messageBody')?.value||'';
+    box.innerHTML=data.messages.map(m=>`<div class="message ${m.senderId===me.id?'mine':''}" data-message-id="${m.id}"><p>${esc(m.body)}</p><small>${new Date(m.createdAt).toLocaleString()}</small></div>`).join('');
+    if(nearBottom) box.scrollTop=box.scrollHeight;
+    if($('messageBody')) $('messageBody').value=draft;
+  } catch {}
 }
 async function sendMessage(id, name) {
   const body = $('messageBody').value.trim();
