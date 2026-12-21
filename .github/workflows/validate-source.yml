@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, lunaria-violet-bots-ui]
+    branches: [main, lunaria-violet-bots-ui, render-ready]
 jobs:
   syntax:
     runs-on: ubuntu-latest
@@ -12,9 +12,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+      - name: Installer les dépendances
+        run: npm install --no-audit --no-fund
       - name: Vérifier la syntaxe JavaScript
         run: |
           node --check app.js
           node --check server.js
           node --check db.js
           node --check bots.js
+      - name: Vérifier l’initialisation de la base SQLite
+        env:
+          DB_PATH: /tmp/lunaria-ci.db
+          OWNER_PASSWORD: Lunaria-CI-Only-Password-123!
+        run: node -e "const {db}=require('./db'); const tables=['users','scripts','bot_slots','bot_installs','sessions','friendships','private_messages']; for (const t of tables) { if (!db.prepare(\"SELECT 1 FROM sqlite_master WHERE type='table' AND name=?\").get(t)) throw new Error('Table absente: '+t); } console.log('Base SQLite initialisée'); db.close();"
