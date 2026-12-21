@@ -294,6 +294,50 @@ function registerRoutes(app, route) {
     const checked=parseLunariaJavaScript(req.body?.source,user), bot=getProfile(user.id,slot);
     return {ok:true,commandCount:checked.commands.length,charCount:checked.size,limit:checked.limit,botName:bot.tag||('Emplacement '+slot),online:bot.online};
   });
+  route('post','/bots/:slot/import-github',async(req,user)=>{
+    const slot=Number(req.params.slot),body=req.body||{};
+    if(![1,2,3].includes(slot))throw new Error('Emplacement invalide.');
+    if(db.prepare("SELECT value FROM settings WHERE key='tokens_locked'").get()?.value==='true')throw new Error('L’ajout de scripts est temporairement verrouillé par l’Owner.');
+    if(!db.prepare('SELECT 1 FROM bot_slots WHERE user_id=? AND slot=?').get(user.id,slot))throw new Error('Connecte d’abord un bot à cet emplacement.');
+    const owner=String(body.owner||'').trim(),repo=String(body.repo||'').trim(),branch=String(body.branch||'').trim();
+    if(!/^[A-Za-z0-9_.-]{1,100}$/.test(owner)||!/^[A-Za-z0-9_.-]{1,100}$/.test(repo)||!/^[A-Za-z0-9_.-]{1,100}$/.test(branch))throw new Error('Dépôt GitHub invalide.');
+    const headers={Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'Lunaria-App'};
+    const treeResponse=await fetch('https://api.github.com/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repo)+'/git/trees/'+encodeURIComponent(branch)+'?recursive=1',{headers,signal:AbortSignal.timeout(15000)});
+    if(!treeResponse.ok)throw new Error('Impossible de lire le dépôt GitHub ('+treeResponse.status+').');
+    const tree=await treeResponse.json(); if(tree.truncated)throw new Error('Dépôt trop volumineux : GitHub a tronqué la liste des fichiers.');
+    const candidates=(tree.tree||[]).filter(f=>f.type==='blob'&&/\.(?:js|json)$/i.test(f.path)&&f.size<=100000).slice(0,60);
+    const commands=[],sources=[],skipped=[];
+    for(const file of candidates){
+      const response=await fetch('https://api.github.com/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repo)+'/git/blobs/'+encodeURIComponent(file.sha),{headers,signal:AbortSignal.timeout(10000)});
+      if(!response.ok){skipped.push(file.path);continue;}
+      const blob=await response.json(); let source;
+      try{source=Buffer.from(blob.content.replace(/\s/g,''),'base64').toString('utf8');}catch{skipped.push(file.path);continue;}
+      let config=null;
+      try{
+        if(file.path.toLowerCase().endsWith('.json'))config=JSON.parse(source);
+        else if(/^\s*module\.exports\s*=/.test(source)){
+          const literal=source.replace(/^\s*module\.exports\s*=\s*/,'').trim().replace(/;\s*$/,'');
+          config=JSON.parse(literal);
+        }
+      }catch{skipped.push(file.path);continue;}
+      if(config&&Array.isArray(config.commands)){
+        for(const command of config.commands){
+          const name=String(command?.name||'').toLowerCase(),reply=String(command?.reply||'');
+          if(/^[a-z0-9_-]{1,30}$/.test(name)&&reply.trim()&&reply.length<=1500&&!commands.some(c=>c.name===name))
+            commands.push({name,reply,description:String(command.description||'Commande importée depuis GitHub').slice(0,240)});
+        }
+        sources.push(file.path);
+      }else skipped.push(file.path);
+      if(commands.length>=100)break;
+    }
+    if(!commands.length)throw new Error('Aucune commande Lunaria compatible trouvée. Le dépôt doit contenir un fichier JSON ou JavaScript avec module.exports = {"commands":[{"name":"ping","reply":"Pong !"}]}. Le code JavaScript arbitraire n’est jamais exécuté.');
+    const source='module.exports = '+JSON.stringify({commands},null,2)+';';
+    const checked=parseLunariaJavaScript(source,user);
+    const title=('GitHub · '+owner+'/'+repo).slice(0,60),now=Date.now();
+    const result=db.prepare('INSERT INTO bot_custom_scripts(user_id,slot,title,source,commands_json,enabled,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)').run(user.id,slot,title,source,JSON.stringify(checked.commands),now,now);
+    await restartForScriptChange(user.id,slot);
+    return {ok:true,id:Number(result.lastInsertRowid),commandCount:commands.length,filesImported:sources,filesSkipped:skipped.length,status:'Import terminé et commandes slash synchronisées.'};
+  });
   route('post', '/bots/:slot/custom-scripts', (req,user) => {
     const slot=Number(req.params.slot), body=req.body||{};
     if(![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
