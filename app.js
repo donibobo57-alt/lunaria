@@ -158,9 +158,10 @@ async function show(next) {
   $('credit').textContent = me.credit;
   try { if(!appBrandingCache) appBrandingCache=await api('/branding'); const brand=appBrandingCache; document.title=brand.name||'Lunaria'; const brandTitle=document.querySelector('.brand h1'); if(brandTitle)brandTitle.textContent=brand.name||'Lunaria'; const logo=document.querySelector('.brand-mark img'); if(logo)logo.src=brand.icon+'?v=1'; if(brand.background)$('wallpaper').style.backgroundImage='url("'+brand.background+'")'; } catch {}
   // Le logo officiel reste réservé à l'identité de l'application ; le fond est indépendant.
-  $('nav').innerHTML = ['Profil', 'Bots', 'GitHub', 'Scripts', 'Protection', 'Paramètres']
+  $('nav').innerHTML = ['Profil', 'Créateurs', 'Bots', 'GitHub', 'Scripts', 'Protection', 'Paramètres']
     .map(t => `<button type="button" class="${t === page ? 'active' : ''}" aria-current="${t === page ? 'page' : 'false'}" onclick="show('${t}')">${t}</button>`).join('');
   if (page === 'Profil') await profile();
+  else if (page === 'Créateurs') await creatorDirectory();
   else if (page === 'GitHub') await githubPage();
   else if (page === 'Bots') await botsPage();
   else if (page === 'Paramètres') settings();
@@ -450,12 +451,24 @@ async function logout() {
   location.reload();
 }
 
+async function creatorDirectory() {
+ const creators=await api('/creators');
+ $('view').innerHTML='<section><h2>Créateurs Lunaria</h2><p>Découvre les personnes qui partagent leurs scripts et consulte leurs profils publics.</p></section>'+(creators.map(c=>'<section class="creator-card"><div class="creator-heading">'+(c.avatar?'<img class="creator-avatar" src="'+esc(c.avatar)+'" alt="">':'<div class="creator-avatar creator-placeholder">✦</div>')+'<div><h3>'+esc(c.name)+'</h3><small>@'+esc(c.handle||c.name)+'</small></div></div><p>'+esc(c.bio||'Créateur de scripts Lunaria')+'</p><div class="creator-meta">★ '+Number(c.profileRating||0).toFixed(1)+' / 5 · '+c.profileRatingCount+' avis · '+c.scriptCount+' script(s)</div><button onclick="creatorProfile('+c.id+')">Voir le profil</button></section>').join('')||'<section>Aucun créateur public pour le moment.</section>');
+}
+async function creatorProfile(id) {
+ const data=await api('/creators/'+id),c=data.creator;
+ const profileStars=Array.from({length:5},(_,i)=>'<button class="star-button" onclick="rateCreator('+id+','+(i+1)+')">'+(i<Number(c.myProfileRating||0)?'★':'☆')+'</button>').join('');
+ $('view').innerHTML='<section><button class="ghost" onclick="show(\'Créateurs\')">← Tous les créateurs</button>'+(c.banner?'<img class="creator-banner" src="'+esc(c.banner)+'">':'')+'<div class="creator-heading">'+(c.avatar?'<img class="creator-avatar creator-avatar-large" src="'+esc(c.avatar)+'">':'<div class="creator-avatar creator-avatar-large creator-placeholder">✦</div>')+'<div><h2>'+esc(c.name)+'</h2><small>@'+esc(c.handle||c.name)+'</small></div></div><p>'+esc(c.bio||'Aucune bio renseignée.')+'</p><div class="creator-meta">★ '+Number(c.profileRating||0).toFixed(1)+' / 5 · '+c.profileRatingCount+' avis</div><h3>Noter ce profil</h3><div class="star-rating">'+(c.id===me.id?'Ton propre profil':profileStars)+'</div><small>Une note par compte, modifiable à tout moment. Aucun ajout en ami.</small></section><section><h3>Ses scripts publics</h3>'+
+ data.scripts.map(s=>'<article class="creator-script"><h4>'+esc(s.content.icon||'✨')+' '+esc(s.title)+'</h4><p>'+esc(s.description)+'</p><div class="creator-meta">★ '+Number(s.rating||0).toFixed(1)+' / 5 · '+s.ratingCount+' avis</div><div class="star-rating">'+(c.id===me.id?'':Array.from({length:5},(_,i)=>'<button class="star-button" onclick="rateScript('+s.id+','+(i+1)+','+id+')">'+(i<Number(s.myRating||0)?'★':'☆')+'</button>').join(''))+'</div><details><summary>Voir les commandes</summary>'+(s.content.commands||[]).map(cmd=>'<p><strong>!'+esc(cmd.name)+'</strong> — '+esc(cmd.description||'')+'</p>').join('')+'</details></article>').join('')+'</section>';
+}
+async function rateCreator(id,rating) { await api('/creators/'+id+'/rating',{rating}); say('Note du profil enregistrée.'); await creatorProfile(id); }
+async function rateScript(id,rating,creatorId) { await api('/scripts/'+id+'/rating',{rating}); say('Note du script enregistrée.'); await creatorProfile(creatorId); }
 async function shop(type) {
   const list=(await api('/scripts')).filter(s=>s.type===type), staff=me.role!=='member';
   const example=type==='protect'?{category:'Sécurité',icon:'🛡️',antiLink:true,antiSpam:true,badWords:[],commands:[]}:{category:'Communauté',icon:'✨',commands:[{name:'salut',description:'Répond au message de bienvenue',question:'Comment souhaites-tu être accueilli ?',reply:'Coucou ! Bienvenue dans la communauté.'}],antiLink:false,antiSpam:false,badWords:[]};
   $('view').innerHTML=`<section><h2>${type==='protect'?'Protection':'Bibliothèque de scripts'}</h2><p>Crée tes propres packs, modifie-les et garde-les privés ou propose-les à la communauté. Jusqu’à 100 commandes par script · 15 000 caractères pour l’Owner, 10 000 pour les autres comptes.</p>
     <button class="${type==='bot'?'':'ghost'}" onclick="show('Scripts')">Communauté</button><button class="${type==='protect'?'':'ghost'}" onclick="show('Protection')">Protection</button></section>`+
-  (list.map(s=>`<section><div class="bot-slot-head"><span class="badge">${esc(s.content.category||s.type)}${s.title==='Lunaria Protect' && !(s.content.commands||[]).length?' · Protections configurables': ' · '+(s.content.commands?.length||0)+'/100'}</span><span>${s.visibility==='private'?'Privé':s.approved?'Communauté':'En attente'}</span></div><h3>${esc(s.content.icon||'✨')} ${esc(s.title)}</h3><p>${esc(s.description)}<br>Par ${esc(s.author)}</p>
+  (list.map(s=>`<section><div class="bot-slot-head"><span class="badge">${esc(s.content.category||s.type)}${s.title==='Lunaria Protect' && !(s.content.commands||[]).length?' · Protections configurables': ' · '+(s.content.commands?.length||0)+'/100'}</span><span>${s.visibility==='private'?'Privé':s.approved?'Communauté':'En attente'}</span></div><h3>${esc(s.content.icon||'✨')} ${esc(s.title)}</h3><p>${esc(s.description)}<br>Par <button class="text-link" onclick="creatorProfile(${s.authorId})">${esc(s.author)}</button></p><div class="creator-meta">★ ${Number(s.rating||0).toFixed(1)} / 5 · ${s.ratingCount} avis</div>${s.authorId!==me.id&&s.visibility==='community'&&s.approved?'<div class="star-rating">'+Array.from({length:5},(_,i)=>'<button class="star-button" onclick="rateScript('+s.id+','+(i+1)+','+s.authorId+')">'+(i<Number(s.myRating||0)?'★':'☆')+'</button>').join('')+'</div>':''}
     <details><summary>Afficher les commandes et descriptions</summary>${(s.content.commands||[]).map(c=>`<details class="command-detail"><summary>!${esc(c.name)} — ${esc(c.description||'Sans description')}</summary><p>${esc(c.question||'')}</p><p><strong>Réponse :</strong> ${esc(c.reply)}</p></details>`).join('')||'<p>Aucune commande dans ce pack.</p>'}<details><summary>Options de protection</summary><pre>${esc(JSON.stringify({antiLink:s.content.antiLink,antiSpam:s.content.antiSpam,badWords:s.content.badWords},null,2))}</pre></details></details>
     ${s.author===me.name?'<button onclick="editScript('+s.id+')">Modifier</button><button class="ghost" onclick="deleteScript('+s.id+')">Supprimer</button>':''}
     ${s.approved?'<button onclick="show(\'Bots\')">Associer à un bot</button>':''}
