@@ -124,7 +124,7 @@ module.exports = (app, route) => {
     if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
     return db.prepare(`SELECT s.id,s.title,s.description,s.type,s.content,s.approved,
       EXISTS(SELECT 1 FROM bot_installs i WHERE i.user_id=? AND i.slot=? AND i.script_id=s.id) AS installed
-      FROM scripts s WHERE s.approved=1 OR s.author_id=? ORDER BY s.id DESC`)
+      FROM scripts s WHERE (s.visibility='community' AND s.approved=1) OR s.author_id=? ORDER BY s.id DESC`)
       .all(user.id,slot,user.id).map(s=>({...s,content:JSON.parse(s.content)}));
   });
   route('post', '/bots/:slot/scripts/:id', (req, user) => {
@@ -141,14 +141,15 @@ module.exports = (app, route) => {
   route('get', '/scripts', (req,user) => db.prepare(`SELECT s.*,u.name AS author,
     EXISTS(SELECT 1 FROM installs i WHERE i.user_id=? AND i.script_id=s.id) AS installed
     FROM scripts s JOIN users u ON u.id=s.author_id
-    WHERE s.approved=1 OR s.author_id=? OR ?=1 ORDER BY s.id DESC`)
+    WHERE (s.visibility='community' AND s.approved=1) OR s.author_id=? OR (?=1 AND s.visibility='community') ORDER BY s.id DESC`)
     .all(user.id,user.id,user.role!=='member'?1:0).map(s=>({...s,content:JSON.parse(s.content)})));
   route('post', '/scripts', (req,user) => {
     const {title,description,type,content}=req.body||{};
     if(!title||!description) throw new Error('Titre et description obligatoires');
     const config=clean(content);
-    db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved) VALUES(?,?,?,?,?,?)')
-      .run(user.id,String(title).slice(0,60),String(description).slice(0,300),type==='protect'?'protect':'bot',JSON.stringify(config),user.role!=='member'?1:0);
+    const visibility=req.body.visibility==='private'?'private':'community';
+    db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,?,?)')
+      .run(user.id,String(title).slice(0,60),String(description).slice(0,300),type==='protect'?'protect':'bot',JSON.stringify(config),visibility==='private'||user.role!=='member'?1:0,visibility);
   });
   route('post', '/scripts/import-github', async (req,user) => {
     const {repoUrl,filePath,title,description,type}=req.body||{};
@@ -167,8 +168,9 @@ module.exports = (app, route) => {
     const decoded=Buffer.from(file.content.replace(/\\n/g,''),'base64').toString('utf8');
     let config; try { config=clean(JSON.parse(decoded)); } catch { throw new Error('Le fichier doit contenir une configuration JSON Lunaria valide'); }
     if(!title||!description) throw new Error('Titre et description obligatoires');
-    db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved) VALUES(?,?,?,?,?,?)')
-      .run(user.id,String(title).slice(0,60),String(description).slice(0,300),type==='protect'?'protect':'bot',JSON.stringify(config),user.role!=='member'?1:0);
+    const visibility=req.body.visibility==='private'?'private':'community';
+    db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,?,?)')
+      .run(user.id,String(title).slice(0,60),String(description).slice(0,300),type==='protect'?'protect':'bot',JSON.stringify(config),visibility==='private'||user.role!=='member'?1:0,visibility);
   });
   route('post', '/scripts/:id/install', (req,user) => {
     if(!db.prepare('SELECT 1 FROM scripts WHERE id=? AND approved=1').get(req.params.id)) throw new Error('Script indisponible');
