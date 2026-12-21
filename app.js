@@ -449,7 +449,8 @@ async function saveProfile() {
       avatar:avatar||me.avatar||'',
       banner:banner||me.banner||'',
       color1:me.color1||'#b9a6e0',
-      color2:me.color2||'#f4b6c8'
+      color2:me.color2||'#f4b6c8',
+      background:me.background||''
     };
     await api('/profile',body,'PUT');
     me=await api('/me');
