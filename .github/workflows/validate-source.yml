@@ -1,0 +1,20 @@
+name: Validate Lunaria source
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [lunaria-violet-bots-ui]
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Vérifier la syntaxe JavaScript
+        run: |
+          node --check app.js
+          node --check server.js
+          node --check db.js
+          node --check bots.js

@@ -52,9 +52,10 @@ async function show(next) {
   me = await api('/me');
   $('credit').textContent = me.credit;
   $('wallpaper').style.backgroundImage = me.background ? `url("${me.background}")` : '';
-  $('nav').innerHTML = ['Profil', 'Amis', 'Scripts', 'Protection', 'Paramètres']
+  $('nav').innerHTML = ['Profil', 'Bots', 'Amis', 'Scripts', 'Protection', 'Paramètres']
     .map(t => `<button class="${t === page ? 'active' : ''}" onclick="show('${t}')">${t}</button>`).join('');
   if (page === 'Profil') await profile();
+  else if (page === 'Bots') await botsPage();
   else if (page === 'Amis') await friends();
   else if (page === 'Paramètres') settings();
   else await shop(page === 'Protection' ? 'protect' : 'bot');
@@ -121,24 +122,51 @@ async function sendMessage(id, name) {
 }
 
 async function profile() {
-  const bot = await api('/bot');
   $('view').innerHTML = `<section class="profile" style="--c1:${esc(me.color1)};--c2:${esc(me.color2)}">
     <div class="banner" id="banner"></div>
-    <div class="body"><img class="avatar" src="${esc(me.avatar || 'icon.jpg')}" alt="">
-    <h2>${esc(me.name)}</h2><span class="badge">${esc(me.role)}</span><p>${esc(me.bio)}</p></div></section>` +
-    (bot.online
-      ? `<section><img class="avatar" src="${esc(bot.avatar)}" alt=""><h2>${esc(bot.tag)}</h2>
-         <p>En ligne<br>ID : ${esc(bot.id)}<br>Serveurs : ${bot.servers}</p>
-         <button onclick="show('Scripts')">Choisir un script</button></section>`
-      : `<section><h2>Connecte ton bot</h2>
-         <label>Token du bot<input id="t" type="password" autocomplete="off"></label>
-         <button onclick="connect()">Connecter le bot</button></section>`);
+    <div class="body"><img class="avatar" src="${esc(me.avatar || 'assets/lunaria_icon.jpg')}" alt="">
+    <h2>${esc(me.name)}</h2><span class="badge">${esc(me.role)}</span><p>${esc(me.bio || 'Bienvenue sur Lunaria.')}</p>
+    <button onclick="show('Paramètres')">Modifier mon profil</button></div></section>
+    <section><h2>Mes bots</h2><p>Gère tes trois emplacements depuis une page dédiée.</p><button onclick="show('Bots')">Ouvrir mes bots</button></section>
+    <section><h2>Mes scripts</h2><p>Crée un script dans Lunaria ou importe une configuration JSON depuis un dépôt GitHub public.</p><button onclick="show('Scripts')">Explorer les scripts</button></section>`;
   if (me.banner) $('banner').style.backgroundImage = `url("${me.banner}")`;
 }
-async function connect() {
-  say('Connexion…');
-  await api('/bot', { token: $('t').value });
-  setTimeout(() => show('Profil'), 2000);
+async function botsPage() {
+  const slots = await api('/bots');
+  $('view').innerHTML = `<section><h2>Mes bots Discord</h2><p>Trois emplacements indépendants. Connecte uniquement des applications bot Discord officielles que tu contrôles. Les jetons sont chiffrés sur le serveur et ne sont jamais réaffichés.</p></section>` +
+  slots.map(b => `<section class="bot-slot">
+    <div class="bot-slot-head"><span class="badge">Emplacement ${b.slot}</span><span class="status ${b.online?'online':'offline'}">${b.online?'Connecté':'Non connecté'}</span></div>
+    ${b.online ? `<div class="bot-profile"><img class="avatar small" src="${esc(b.avatar)}" alt=""><div><h3>${esc(b.tag)}</h3><p>ID : ${esc(b.id)} · Serveurs : ${b.servers}</p></div></div>
+      <button onclick="showBotScripts(${b.slot})">Choisir les scripts</button>
+      <button class="ghost" onclick="removeBot(${b.slot})">Supprimer ce bot</button>`
+      : `<h3>Ajouter un bot à cet emplacement</h3><label>Jeton du bot Discord<input id="botToken${b.slot}" type="password" autocomplete="off" placeholder="Jeton du bot (stocké chiffré)"></label>
+      <button onclick="connectBot(${b.slot})">Connecter ce bot</button>`}
+  </section>`).join('');
+}
+async function connectBot(slot) {
+  const token=$('botToken'+slot)?.value.trim();
+  if(!token) return say('Ajoute le jeton du bot');
+  await api('/bots/'+slot,{token});
+  say('Bot connecté à l’emplacement '+slot);
+  await botsPage();
+}
+async function removeBot(slot) {
+  if(!confirm('Supprimer ce bot et ses associations de scripts ?')) return;
+  await api('/bots/'+slot,null,'DELETE');
+  say('Bot supprimé');
+  await botsPage();
+}
+async function showBotScripts(slot) {
+  const list=await api('/bots/'+slot+'/scripts');
+  $('view').innerHTML=`<section><button class="ghost" onclick="show('Bots')">← Mes bots</button><h2>Scripts du bot ${slot}</h2><p>Choisis les configurations actives pour cet emplacement.</p></section>`+
+  (list.map(s=>`<section><span class="badge">${s.type==='protect'?'Protection':'Communauté'}</span><h3>${esc(s.title)}</h3><p>${esc(s.description)}</p><details><summary>Détails de la configuration</summary><pre>${esc(JSON.stringify(s.content,null,2))}</pre></details>
+    <button onclick="toggleBotScript(${slot},${s.id},${!!s.installed})">${s.installed?'Retirer de ce bot':'Associer à ce bot'}</button></section>`).join('')||'<section>Aucun script disponible. Explore la bibliothèque.</section>')+
+  `<section><button onclick="show('Scripts')">Parcourir la bibliothèque</button></section>`;
+}
+async function toggleBotScript(slot,id,installed) {
+  await api('/bots/'+slot+'/scripts/'+id,null,installed?'DELETE':'POST');
+  say(installed?'Script retiré':'Script associé au bot');
+  await showBotScripts(slot);
 }
 
 function field(id, label, value, type = 'text') {
@@ -165,7 +193,7 @@ function settings() {
     ${field('member', 'Pseudo d’un membre', '')}
     <button class="ok" onclick="setRole(true)">Nommer admin</button>
     <button class="ghost" onclick="setRole(false)">Retirer admin</button></section>` : '') +
-  `<section><button class="ghost" onclick="forget()">Supprimer mon token</button>
+  `<section><button class="ghost" onclick="show('Bots')">Gérer mes trois bots</button>
     <button class="ghost" onclick="logout()">Se déconnecter</button></section>`;
 }
 
@@ -192,10 +220,11 @@ async function setRole(admin) {
   say('Rôle modifié');
 }
 async function forget() {
-  await api('/bot', null, 'DELETE');
-  say('Token supprimé');
+  await show('Bots');
+  say('Gère tes trois emplacements depuis la page Bots.');
 }
-function logout() {
+async function logout() {
+  try { await api('/logout', {}, 'POST'); } catch {}
   remember('');
   location.reload();
 }
@@ -204,21 +233,40 @@ async function shop(type) {
   const list = (await api('/scripts')).filter(s => s.type === type);
   const staff = me.role !== 'member';
   const example = type === 'protect'
-    ? { antiLink: true, antiSpam: true, badWords: [] }
-    : { commands: [{ name: 'salut', reply: 'Coucou !' }] };
-  $('view').innerHTML = (list.map(s => `<section><h3>${esc(s.title)}</h3>
+    ? { antiLink: true, antiSpam: true, badWords: [], commands: [] }
+    : { commands: [{ name: 'salut', reply: 'Coucou !' }], antiLink: false, antiSpam: false, badWords: [] };
+  $('view').innerHTML = `<section><h2>${type==='protect'?'Protection':'Scripts communauté'}</h2>
+    <p>${type==='protect'?'Configurations défensives pour modération, anti-spam et liens indésirables.':'Scripts de commandes et réponses pour les bots de ta communauté.'}</p>
+    <button class="${type==='bot'?'':'ghost'}" onclick="show('Scripts')">Communauté</button>
+    <button class="${type==='protect'?'':'ghost'}" onclick="show('Protection')">Protection</button></section>`+
+  (list.map(s => `<section><span class="badge">${s.type==='protect'?'Protection':'Communauté'}</span><h3>${esc(s.title)}</h3>
     <p>${esc(s.description)}<br>Par ${esc(s.author)}${s.approved ? '' : ' (en attente)'}</p>
-    <details><summary>Voir le script</summary><pre>${esc(JSON.stringify(s.content, null, 2))}</pre></details>
-    ${s.approved ? `<button onclick="install(${s.id}, ${s.installed})">${s.installed ? 'Retirer de mon bot' : 'Utiliser ce script'}</button>` : ''}
-    ${staff && !s.approved ? `<button class="ok" onclick="review(${s.id}, true)">Approuver</button>
-      <button class="ghost" onclick="review(${s.id}, false)">Refuser</button>` : ''}
-  </section>`).join('') || '<section>Aucun script pour le moment. Publie le premier !</section>') +
-  `<section><h2>Créer un script</h2>
-    ${field('title', 'Titre', '')}
-    ${field('desc', 'Description', '')}
-    <label>Script<textarea id="code" rows="8">${esc(JSON.stringify(example, null, 2))}</textarea></label>
-    <button onclick="publish('${type}')">Publier</button></section>`;
+    <details><summary>Voir la configuration</summary><pre>${esc(JSON.stringify(s.content, null, 2))}</pre></details>
+    ${s.approved ? `<button onclick="show('Bots')">Associer à un bot</button>` : ''}
+    ${staff && !s.approved ? `<button class="ok" onclick="review(${s.id}, true)">Approuver</button><button class="ghost" onclick="review(${s.id}, false)">Refuser</button>` : ''}
+  </section>`).join('') || '<section>Aucun script pour le moment.</section>')+
+  `<section><h2>Créer un script</h2><p>Tu peux créer une configuration directement ici ou importer un fichier JSON depuis un dépôt GitHub public.</p>
+    <label>Source<select id="scriptSource" onchange="toggleScriptSource()"><option value="app">Créer dans Lunaria</option><option value="github">Importer depuis GitHub</option></select></label>
+    <div id="appScriptSource">
+      ${field('title', 'Titre', '')}${field('desc', 'Description', '')}
+      <label>Configuration JSON<textarea id="code" rows="9">${esc(JSON.stringify(example,null,2))}</textarea></label>
+    </div>
+    <div id="githubScriptSource" hidden>
+      ${field('repoUrl','Lien du dépôt GitHub public','')}
+      ${field('repoFile','Chemin du fichier JSON (ex. scripts/mon-script.json)','')}
+      ${field('ghTitle','Titre du script','')}
+      ${field('ghDesc','Description','')}
+    </div>
+    <label>Publication<select id="visibility"><option value="community">Publier dans la communauté</option><option value="private">Garder dans mes scripts personnels</option></select></label>
+    <button onclick="publish('${type}')">Créer le script</button>
+  </section>`;
 }
+function toggleScriptSource() {
+  const github=$('scriptSource').value==='github';
+  $('appScriptSource').hidden=github;
+  $('githubScriptSource').hidden=!github;
+}
+
 async function install(id, installed) {
   await api(`/scripts/${id}/install`, null, installed ? 'DELETE' : 'POST');
   show(page);
@@ -228,12 +276,19 @@ async function review(id, ok) {
   show(page);
 }
 async function publish(type) {
-  let content;
-  try { content = JSON.parse($('code').value); }
-  catch { return say('Le script contient une erreur'); }
-  await api('/scripts', { type, content, title: $('title').value, description: $('desc').value });
+  if ($('scriptSource')?.value === 'github') {
+    await api('/scripts/import-github', {
+      repoUrl:$('repoUrl').value.trim(), filePath:$('repoFile').value.trim(),
+      title:$('ghTitle').value.trim(), description:$('ghDesc').value.trim(), type, visibility:$('visibility').value
+    });
+  } else {
+    let content;
+    try { content = JSON.parse($('code').value); }
+    catch { return say('La configuration JSON contient une erreur'); }
+    await api('/scripts', { type, content, title: $('title').value, description: $('desc').value, visibility:$('visibility').value });
+  }
   await show(page);
-  say(me.role === 'member' ? 'Envoyé aux admins' : 'Publié');
+  say(me.role === 'member' ? 'Script envoyé aux admins' : 'Script créé');
 }
 
 if (session) show('Profil');

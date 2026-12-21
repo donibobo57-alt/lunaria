@@ -1,10 +1,12 @@
+'use strict';
 const crypto = require('crypto');
 const { Client, GatewayIntentBits: I } = require('discord.js');
 const { db } = require('./db');
 
 if (!process.env.SECRET) throw new Error('Définis SECRET sur le serveur');
 const key = crypto.scryptSync(process.env.SECRET, 'lunaria', 32);
-
+const bots = new Map();
+const botKey = (userId, slot) => userId + ':' + slot;
 function encrypt(text) {
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', key, iv);
@@ -17,120 +19,185 @@ function decrypt(value) {
   d.setAuthTag(tag);
   return Buffer.concat([d.update(data), d.final()]).toString();
 }
-
-// Un script = des réglages, jamais du code exécuté
 function clean(s) {
-  if (!s || typeof s !== 'object') throw new Error('Script invalide');
-  const list = v => (Array.isArray(v) ? v : []);
+  if (!s || typeof s !== 'object' || Array.isArray(s)) throw new Error('Configuration de script invalide');
+  const list = v => Array.isArray(v) ? v : [];
   return {
     commands: list(s.commands).slice(0, 30).map(c => ({
-      name: String(c?.name).toLowerCase().slice(0, 30),
-      reply: String(c?.reply).slice(0, 1500)
-    })),
-    antiLink: !!s.antiLink,
-    antiSpam: !!s.antiSpam,
-    badWords: list(s.badWords).slice(0, 100).map(w => String(w).toLowerCase()).filter(Boolean)
+      name: String(c?.name || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 30),
+      reply: String(c?.reply || '').slice(0, 1500)
+    })).filter(c => c.name && c.reply),
+    antiLink: !!s.antiLink, antiSpam: !!s.antiSpam,
+    badWords: list(s.badWords).slice(0, 100).map(w => String(w).toLowerCase().slice(0, 60)).filter(Boolean)
   };
 }
-
-const bots = new Map();
-function stop(id) {
-  bots.get(id)?.destroy();
-  bots.delete(id);
+function stop(userId, slot) {
+  const key = botKey(userId, slot);
+  bots.get(key)?.destroy();
+  bots.delete(key);
 }
-
-async function start(id, encrypted) {
-  stop(id);
-  const bot = new Client({
-    intents: [I.Guilds, I.GuildMessages, I.MessageContent],
-    allowedMentions: { parse: [] }
-  });
+async function start(userId, slot, encrypted) {
+  stop(userId, slot);
+  const client = new Client({ intents: [I.Guilds, I.GuildMessages, I.MessageContent], allowedMentions: { parse: [] } });
   const recent = new Map();
-  bot.on('messageCreate', async m => {
+  client.on('messageCreate', async m => {
     if (m.author.bot || !m.guild) return;
-    const scripts = db.prepare(`SELECT content FROM scripts JOIN installs ON script_id = scripts.id
-      WHERE user_id = ? AND approved = 1`).all(id).map(r => JSON.parse(r.content));
-    const text = m.content.toLowerCase();
-    const who = m.guild.id + m.author.id;
-    const now = Date.now();
+    const scripts = db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id
+      WHERE i.user_id=? AND i.slot=? AND s.approved=1`).all(userId, slot).map(r => JSON.parse(r.content));
+    const text = m.content.toLowerCase(), who = m.guild.id + ':' + m.author.id, now = Date.now();
     const times = [...(recent.get(who) || []).filter(t => now - t < 5000), now];
     recent.set(who, times);
-    const blocked = !m.member?.permissions.has('ManageMessages') && scripts.some(s =>
-      (s.antiLink && /https?:\/\/|discord\.gg\//.test(text)) ||
-      (s.antiSpam && times.length > 5) ||
-      s.badWords.some(w => text.includes(w)));
-    if (blocked) return m.delete().catch(() => {});
+    const protectedMember = m.member?.permissions.has('ManageMessages');
+    const blocked = !protectedMember && scripts.some(s =>
+      (s.antiLink && /https?:\\/\\/|discord\\.gg\\//.test(text)) ||
+      (s.antiSpam && times.length > 5) || s.badWords.some(w => text.includes(w)));
+    if (blocked) { await m.delete().catch(() => {}); return; }
     const command = scripts.flatMap(s => s.commands).find(c => text === '!' + c.name);
-    if (command) m.reply(command.reply).catch(() => {});
+    if (command) await m.reply(command.reply).catch(() => {});
   });
-  try {
-    await bot.login(decrypt(encrypted));
-  } catch (e) {
-    bot.destroy();
-    throw e;
-  }
-  bots.set(id, bot);
+  await client.login(decrypt(encrypted));
+  bots.set(botKey(userId, slot), client);
+}
+function getProfile(userId, slot) {
+  const client = bots.get(botKey(userId, slot));
+  if (!client?.user) return { slot, online: false };
+  return { slot, online: true, id: client.user.id, tag: client.user.tag,
+    avatar: client.user.displayAvatarURL(), servers: client.guilds.cache.size };
+}
+const defaultScripts = [
+  ['Bienvenue & aide','10 commandes utiles : aide, présentation, règles et liens de la communauté.','bot',{commands:[['help','Voici les commandes disponibles : !help, !rules, !about, !ping, !server, !member, !invite, !support, !report, !thanks.'],['rules','Consulte les règles de ton serveur et respecte les autres membres.'],['about','Je suis un bot configuré avec Lunaria.'],['ping','Pong ! Le bot répond correctement.'],['server','Bienvenue sur ce serveur !'],['member','Bienvenue dans la communauté !'],['invite','Demande à un administrateur le lien d’invitation officiel.'],['support','Contacte un modérateur si tu as besoin d’aide.'],['report','Pour signaler un problème, contacte l’équipe de modération.'],['thanks','Avec plaisir !']].map(([name,reply])=>({name,reply}))}],
+  ['Accueil des nouveaux','10 réponses pour accompagner les nouveaux membres.','bot',{commands:[['welcome','Bienvenue parmi nous !'],['start','Commence par lire les règles du serveur.'],['guide','Le guide de la communauté est disponible auprès des modérateurs.'],['roles','Demande les rôles disponibles à un modérateur.'],['events','Consulte les annonces pour connaître les événements.'],['faq','La FAQ répond aux questions les plus fréquentes.'],['language','Merci de discuter dans la langue prévue par ce salon.'],['profile','Présente-toi si tu le souhaites, sans partager de données privées.'],['links','Utilise uniquement les liens officiels communiqués par l’équipe.'],['goodbye','À bientôt et prends soin de toi !']].map(([name,reply])=>({name,reply}))}],
+  ['Outils communautaires','10 commandes pour les échanges et l’entraide.','bot',{commands:[['idea','Merci pour ton idée ! L’équipe pourra l’examiner.'],['suggest','Dépose ta suggestion dans l’espace prévu par les administrateurs.'],['question','Pose ta question clairement et évite de publier des informations personnelles.'],['feedback','Merci pour ton retour !'],['vote','Les votes importants sont annoncés par l’équipe.'],['topic','Propose un sujet de discussion respectueux.'],['creator','Crédits : communauté Lunaria.'],['status','Le statut du bot est disponible dans le tableau de bord Lunaria.'],['rules2','Les règles s’appliquent à tous les membres.'],['thanks2','Merci de contribuer à la communauté !']].map(([name,reply])=>({name,reply}))}],
+  ['Modération douce','10 commandes de rappel et de médiation.','bot',{commands:[['calm','Merci de garder un ton respectueux.'],['warn','Rappel : merci de respecter les règles.'],['appeal','Pour contester une décision, contacte l’équipe de modération.'],['cleanhelp','Les actions de nettoyage doivent être réalisées par un modérateur autorisé.'],['slowmode','Un modérateur peut activer le mode lent si nécessaire.'],['lockhelp','Seuls les rôles autorisés peuvent gérer les accès.'],['case','Les signalements sont examinés par l’équipe.'],['modhelp','Contacte un modérateur pour obtenir de l’aide.'],['timeouthelp','Les sanctions doivent rester proportionnées et vérifiables.'],['review','Une décision de modération peut être réexaminée par l’équipe.']].map(([name,reply])=>({name,reply}))}],
+  ['Événements','10 commandes pour organiser des activités.','bot',{commands:[['event','Les événements sont annoncés par les organisateurs.'],['calendar','Consulte les annonces pour le calendrier.'],['join','Demande les modalités de participation à un organisateur.'],['teams','Les équipes sont formées selon les règles de l’événement.'],['score','Les résultats validés sont publiés par les organisateurs.'],['prize','Les récompenses éventuelles sont précisées dans l’annonce.'],['rules-event','Lis les règles de l’événement avant de participer.'],['schedule','Le programme est communiqué par les organisateurs.'],['cancel','Préviens l’équipe si tu ne peux plus participer.'],['recap','Un récapitulatif est publié après l’événement.']].map(([name,reply])=>({name,reply}))}],
+  ['Aide & support','10 commandes de support et de documentation.','bot',{commands:[['ticket','Explique ton problème à un membre de l’équipe.'],['bug','Décris le bug sans inclure de mot de passe ni de jeton.'],['docs','Consulte la documentation officielle du projet.'],['privacy','Ne partage jamais tes identifiants ou informations sensibles.'],['account','Les problèmes de compte doivent être traités par le support officiel.'],['reset','Le bot ne peut pas réinitialiser ton mot de passe.'],['reportbug','Merci de signaler le bug avec les étapes pour le reproduire.'],['contact','Utilise les coordonnées officielles de la communauté.'],['statushelp','Vérifie le tableau de bord pour l’état des services.'],['resolved','Merci de confirmer si ton problème est résolu.']].map(([name,reply])=>({name,reply}))}],
+  ['Communauté & rôles','10 commandes de découverte et de participation.','bot',{commands:[['community','Bienvenue dans notre communauté !'],['rolesinfo','Les rôles disponibles sont présentés par les administrateurs.'],['rulesinfo','Merci de lire les règles avant de participer.'],['introduce','Tu peux te présenter sans partager d’informations privées.'],['share','Partage uniquement du contenu autorisé et respectueux.'],['collab','Les propositions de collaboration sont examinées par l’équipe.'],['faqinfo','Consulte la FAQ ou demande de l’aide à un modérateur.'],['languageinfo','Merci de respecter les consignes linguistiques.'],['feedbackinfo','Les retours constructifs sont les bienvenus.'],['goodnight','Bonne soirée à toute la communauté !']].map(([name,reply])=>({name,reply}))}],
+  ['Utilitaires','10 commandes simples et sans accès aux données privées.','bot',{commands:[['time','L’heure affichée dépend de la configuration du serveur.'],['helpme','Décris ce dont tu as besoin à l’équipe.'],['hello','Salut !'],['thanks3','Merci !'],['rules3','N’oublie pas de consulter les règles.'],['ping2','Pong !'],['aboutbot','Bot communautaire géré depuis Lunaria.'],['support2','Le support est assuré par les responsables du serveur.'],['suggest2','Merci pour ta suggestion.'],['bye','À bientôt !']].map(([name,reply])=>({name,reply}))}],
+  ['Sécurité des membres','10 rappels pour protéger les comptes et les données.','bot',{commands:[['password','Ne communique jamais ton mot de passe, même à un modérateur.'],['token','Ne partage jamais le jeton d’un bot.'],['2fa','Active l’authentification à deux facteurs sur tes comptes.'],['phishing','Méfie-toi des liens inattendus et vérifie leur domaine.'],['verify','La vérification doit passer par les outils officiels du serveur.'],['privacy2','Évite de publier ton adresse ou tes informations personnelles.'],['scam','Signale les tentatives d’arnaque à un modérateur.'],['secure','Utilise un mot de passe unique et robuste.'],['official','Privilégie les sites et applications officiels.'],['safety','En cas de doute, ne clique pas et demande conseil.']].map(([name,reply])=>({name,reply}))}],
+  ['Créateurs & projets','10 commandes pour mettre en avant les projets.','bot',{commands:[['project','Présente ton projet sans publier de secrets ni de clés.'],['portfolio','Partage un portfolio public que tu es autorisé à diffuser.'],['credits','Pense à créditer les auteurs des ressources utilisées.'],['collab2','Décris les compétences recherchées pour collaborer.'],['release','Annonce les nouveautés de ton projet.'],['feedback2','Les retours constructifs aident à progresser.'],['opensource','Respecte la licence du dépôt avant toute réutilisation.'],['github','Partage le lien de ton dépôt public.'],['demo','Ajoute une démonstration non sensible de ton projet.'],['thanks4','Merci de faire vivre les projets de la communauté !']].map(([name,reply])=>({name,reply}))}],
+  ['Anti-liens indésirables','Filtre défensif des liens publiés par les membres.','protect',{antiLink:true,antiSpam:false,badWords:[]}],
+  ['Anti-spam','Limite les rafales de messages répétitifs.','protect',{antiLink:false,antiSpam:true,badWords:[]}],
+  ['Filtre de termes','Filtre configurable de termes interdits par les modérateurs.','protect',{antiLink:false,antiSpam:false,badWords:['terme_a_configurer']}],
+  ['Protection combinée','Associe le filtre de liens et la limitation du spam.','protect',{antiLink:true,antiSpam:true,badWords:[]}],
+  ['Liens d’invitation','Réduit la diffusion de liens d’invitation non autorisés.','protect',{antiLink:true,antiSpam:false,badWords:[]}],
+  ['Rappels anti-hameçonnage','Rappels de prudence et filtre de liens configurable.','protect',{antiLink:true,antiSpam:false,badWords:['mot_de_passe','login-gratuit']}],
+  ['Anti-flood renforcé','Détecte les envois trop rapides selon la règle intégrée.','protect',{antiLink:false,antiSpam:true,badWords:[]}],
+  ['Filtre communautaire','Exemple de liste de termes à personnaliser par les admins.','protect',{antiLink:false,antiSpam:false,badWords:['terme_interdit_1','terme_interdit_2']}],
+  ['Protection des liens','Bloque les liens externes dans les messages des membres.','protect',{antiLink:true,antiSpam:true,badWords:[]}],
+  ['Base de sécurité','Base de modération à activer et ajuster selon les règles du serveur.','protect',{antiLink:true,antiSpam:true,badWords:['terme_a_configurer']}]
+];
+function seedDefaultScripts() {
+  const owner=db.prepare("SELECT id FROM users WHERE role='owner'").get();
+  if(!owner) return;
+  const exists=db.prepare('SELECT 1 FROM scripts WHERE author_id=? AND title=?');
+  const insert=db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,1,\'community\')');
+  const tx=db.transaction(()=>defaultScripts.forEach(([title,description,type,content])=>{if(!exists.get(owner.id,title))insert.run(owner.id,title,description,type,JSON.stringify(clean(content)));}));
+  tx();
 }
 
 module.exports = (app, route) => {
-  route('get', '/bot', (req, user) => {
-    const b = bots.get(user.id);
-    if (!b?.user) return { online: false };
-    return { online: true, tag: b.user.tag, id: b.user.id,
-      avatar: b.user.displayAvatarURL(), servers: b.guilds.cache.size };
+  seedDefaultScripts();
+  route('get', '/bots', (req, user) => [1,2,3].map(slot => getProfile(user.id, slot)));
+  route('post', '/bots/:slot', async (req, user) => {
+    const slot = Number(req.params.slot);
+    if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
+    const raw = String(req.body?.token || '').trim();
+    if (!raw || raw.length > 200) throw new Error('Token du bot manquant ou invalide');
+    const encrypted = encrypt(raw);
+    try { await start(user.id, slot, encrypted); }
+    catch { throw new Error('Connexion refusée : vérifie le token du bot et les intents Discord nécessaires.'); }
+    db.prepare('INSERT INTO bot_slots(user_id,slot,token,created_at) VALUES(?,?,?,?) ON CONFLICT(user_id,slot) DO UPDATE SET token=excluded.token,created_at=excluded.created_at')
+      .run(user.id, slot, encrypted, Date.now());
+    if (slot === 1) db.prepare('UPDATE users SET token=NULL WHERE id=?').run(user.id);
+    return getProfile(user.id, slot);
   });
-
-  route('post', '/bot', async (req, user) => {
-    const token = req.body.token ? encrypt(String(req.body.token).trim()) : user.token;
-    if (!token) throw new Error('Ajoute un token');
-    try { await start(user.id, token); }
-    catch { throw new Error('Connexion refusée : vérifie le token et Message Content Intent'); }
-    db.prepare('UPDATE users SET token = ? WHERE id = ?').run(token, user.id);
+  route('delete', '/bots/:slot', (req, user) => {
+    const slot = Number(req.params.slot);
+    if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
+    stop(user.id, slot);
+    db.prepare('DELETE FROM bot_slots WHERE user_id=? AND slot=?').run(user.id, slot);
+    if (slot === 1) db.prepare('UPDATE users SET token=NULL WHERE id=?').run(user.id);
+    db.prepare('DELETE FROM bot_installs WHERE user_id=? AND slot=?').run(user.id, slot);
   });
-
-  route('delete', '/bot', (req, user) => {
-    stop(user.id);
-    db.prepare('UPDATE users SET token = NULL WHERE id = ?').run(user.id);
+  route('get', '/bots/:slot/scripts', (req, user) => {
+    const slot = Number(req.params.slot);
+    if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
+    return db.prepare(`SELECT s.id,s.title,s.description,s.type,s.content,s.approved,
+      EXISTS(SELECT 1 FROM bot_installs i WHERE i.user_id=? AND i.slot=? AND i.script_id=s.id) AS installed
+      FROM scripts s WHERE (s.visibility='community' AND s.approved=1) OR s.author_id=? ORDER BY s.id DESC`)
+      .all(user.id,slot,user.id).map(s=>({...s,content:JSON.parse(s.content)}));
   });
-
-  const isStaff = user => user.role !== 'member';
-
-  route('get', '/scripts', (req, user) =>
-    db.prepare(`SELECT s.*, u.name AS author,
-      EXISTS(SELECT 1 FROM installs WHERE user_id = ? AND script_id = s.id) AS installed
-      FROM scripts s JOIN users u ON u.id = s.author_id
-      WHERE s.approved = 1 OR s.author_id = ? OR ? = 1 ORDER BY s.id DESC`)
-      .all(user.id, user.id, isStaff(user) ? 1 : 0)
-      .map(s => ({ ...s, content: JSON.parse(s.content) })));
-
-  route('post', '/scripts', (req, user) => {
-    const { title, description, type, content } = req.body;
-    if (!title || !description) throw new Error('Titre et description obligatoires');
-    db.prepare(`INSERT INTO scripts (author_id, title, description, type, content, approved)
-      VALUES (?, ?, ?, ?, ?, ?)`)
-      .run(user.id, String(title).slice(0, 60), String(description).slice(0, 300),
-        type === 'protect' ? 'protect' : 'bot', JSON.stringify(clean(content)), isStaff(user) ? 1 : 0);
+  route('post', '/bots/:slot/scripts/:id', (req, user) => {
+    const slot=Number(req.params.slot), id=Number(req.params.id);
+    if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
+    if (!db.prepare("SELECT 1 FROM scripts WHERE id=? AND approved=1 AND (visibility='community' OR author_id=?)").get(id,user.id)) throw new Error('Script indisponible');
+    db.prepare('INSERT OR IGNORE INTO bot_installs(user_id,slot,script_id) VALUES(?,?,?)').run(user.id,slot,id);
   });
-
-  route('post', '/scripts/:id/install', (req, user) => {
-    if (!db.prepare('SELECT 1 FROM scripts WHERE id = ? AND approved = 1').get(req.params.id))
-      throw new Error('Script indisponible');
-    db.prepare('INSERT OR IGNORE INTO installs VALUES (?, ?)').run(user.id, req.params.id);
+  route('delete', '/bots/:slot/scripts/:id', (req, user) => {
+    const slot=Number(req.params.slot);
+    if (![1,2,3].includes(slot)) throw new Error('Emplacement invalide');
+    db.prepare('DELETE FROM bot_installs WHERE user_id=? AND slot=? AND script_id=?').run(user.id,slot,Number(req.params.id));
   });
-
-  route('delete', '/scripts/:id/install', (req, user) => {
-    db.prepare('DELETE FROM installs WHERE user_id = ? AND script_id = ?').run(user.id, req.params.id);
+  route('get', '/scripts', (req,user) => db.prepare(`SELECT s.*,u.name AS author,
+    EXISTS(SELECT 1 FROM installs i WHERE i.user_id=? AND i.script_id=s.id) AS installed
+    FROM scripts s JOIN users u ON u.id=s.author_id
+    WHERE (s.visibility='community' AND s.approved=1) OR s.author_id=? OR (?=1 AND s.visibility='community') ORDER BY s.id DESC`)
+    .all(user.id,user.id,user.role!=='member'?1:0).map(s=>({...s,content:JSON.parse(s.content)})));
+  route('post', '/scripts', (req,user) => {
+    const {title,description,type,content}=req.body||{};
+    if(!title||!description) throw new Error('Titre et description obligatoires');
+    const config=clean(content);
+    const visibility=req.body.visibility==='private'?'private':'community';
+    db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,?,?)')
+      .run(user.id,String(title).slice(0,60),String(description).slice(0,300),type==='protect'?'protect':'bot',JSON.stringify(config),visibility==='private'||user.role!=='member'?1:0,visibility);
   });
-
-  route('post', '/scripts/:id/review', (req, user) => {
-    if (!isStaff(user)) throw new Error('Réservé aux admins');
-    const sql = req.body.ok
-      ? 'UPDATE scripts SET approved = 1 WHERE id = ?'
-      : 'DELETE FROM scripts WHERE id = ?';
-    db.prepare(sql).run(req.params.id);
+  route('post', '/scripts/import-github', async (req,user) => {
+    const {repoUrl,filePath,title,description,type}=req.body||{};
+    let url;
+    try { url=new URL(String(repoUrl)); } catch { throw new Error('Lien GitHub invalide'); }
+    if(url.hostname!=='github.com') throw new Error('Seuls les dépôts github.com sont acceptés');
+    const parts=url.pathname.split('/').filter(Boolean);
+    if(parts.length!==2 || !/^[a-zA-Z0-9_.-]+$/.test(parts[0]) || !/^[a-zA-Z0-9_.-]+$/.test(parts[1])) throw new Error('Indique le lien simple du dépôt, sans chemin de fichier');
+    const path=String(filePath||'').replace(/^\/+|\/+$/g,'');
+    if(!path || path.split('/').some(p=>!p || p==='.' || p==='..')) throw new Error('Chemin du fichier JSON requis');
+    const apiUrl='https://api.github.com/repos/'+parts[0]+'/'+parts[1]+'/contents/'+path.split('/').map(encodeURIComponent).join('/');
+    const response=await fetch(apiUrl,{headers:{Accept:'application/vnd.github+json','User-Agent':'Lunaria-App'}});
+    if(!response.ok) throw new Error(response.status===404?'Fichier introuvable ou dépôt privé':'Impossible de lire ce dépôt GitHub');
+    const file=await response.json();
+    if(file.type!=='file' || !file.content || file.size>30000) throw new Error('Le fichier doit être un petit fichier JSON');
+    const decoded=Buffer.from(file.content.replace(/\\s/g,''),'base64').toString('utf8');
+    let config; try { config=clean(JSON.parse(decoded)); } catch { throw new Error('Le fichier doit contenir une configuration JSON Lunaria valide'); }
+    if(!title||!description) throw new Error('Titre et description obligatoires');
+    const visibility=req.body.visibility==='private'?'private':'community';
+    db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,?,?)')
+      .run(user.id,String(title).slice(0,60),String(description).slice(0,300),type==='protect'?'protect':'bot',JSON.stringify(config),visibility==='private'||user.role!=='member'?1:0,visibility);
   });
-
-  for (const u of db.prepare('SELECT id, token FROM users WHERE token IS NOT NULL').all()) {
-    start(u.id, u.token).catch(() => console.log('Bot non démarré : ' + u.id));
+  route('post', '/scripts/:id/install', (req,user) => {
+    if(!db.prepare("SELECT 1 FROM scripts WHERE id=? AND approved=1 AND (visibility='community' OR author_id=?)").get(req.params.id,user.id)) throw new Error('Script indisponible');
+    db.prepare('INSERT OR IGNORE INTO installs VALUES(?,?)').run(user.id,req.params.id);
+  });
+  route('delete', '/scripts/:id/install', (req,user) => db.prepare('DELETE FROM installs WHERE user_id=? AND script_id=?').run(user.id,req.params.id));
+  route('post', '/scripts/:id/review', (req,user) => {
+    if(user.role==='member') throw new Error('Réservé aux admins');
+    db.prepare(req.body?.ok?'UPDATE scripts SET approved=1 WHERE id=?':'DELETE FROM scripts WHERE id=?').run(req.params.id);
+  });
+  // Migre les anciens jetons en clair vers le format chiffré avant toute reconnexion.
+  for (const b of db.prepare('SELECT user_id,slot,token FROM bot_slots').all()) {
+    let stored = b.token;
+    if (stored.split('.').length !== 3) {
+      stored = encrypt(stored);
+      db.prepare('UPDATE bot_slots SET token=? WHERE user_id=? AND slot=?').run(stored,b.user_id,b.slot);
+    }
+    start(b.user_id,b.slot,stored).catch(()=>console.log('Bot non démarré : '+b.user_id+':'+b.slot));
+  }
+  // Compatibilité pour les bases où l'ancien jeton n'aurait pas encore été copié.
+  for (const u of db.prepare('SELECT id,token FROM users WHERE token IS NOT NULL').all()) {
+    const exists = db.prepare('SELECT 1 FROM bot_slots WHERE user_id=? AND slot=1').get(u.id);
+    if (!exists) {
+      const encrypted = u.token.split('.').length === 3 ? u.token : encrypt(u.token);
+      db.prepare('INSERT OR IGNORE INTO bot_slots VALUES(?,?,?,?)').run(u.id,1,encrypted,Date.now());
+      db.prepare('UPDATE users SET token=NULL WHERE id=?').run(u.id);
+      start(u.id,1,encrypted).catch(()=>console.log('Ancien bot non démarré : '+u.id));
+    }
   }
 };

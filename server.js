@@ -395,7 +395,8 @@ const publicFiles = {
   '/index.html': 'index.html',
   '/style.css': 'style.css',
   '/app.js': 'app.js',
-  '/icon.jpg': 'icon.jpg'
+  '/icon.jpg': 'icon.jpg',
+  '/assets/lunaria_icon.jpg': 'assets/lunaria_icon.jpg'
 };
 
 app.get(Object.keys(publicFiles), (req, res, next) => {
