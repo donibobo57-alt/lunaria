@@ -6,7 +6,8 @@ const APP_SHELL = [
   '/style.css',
   '/app.js',
   '/manifest.json',
-  '/assets/lunaria_icon.jpg'
+  '/assets/lunaria_icon.jpg',
+  '/1797862626693.jpg'
 ];
 
 self.addEventListener('install', event => {
