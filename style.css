@@ -98,3 +98,33 @@ input[type=color]{height:48px;padding:5px;background:rgba(255,255,255,.8)}
 input[type=file]{padding:10px;background:rgba(255,255,255,.65)}
 @media(max-width:520px){.auth-card{margin-top:2vh}.color-pair{gap:8px}}
 @media(prefers-reduced-motion:reduce){nav button.active:after{animation:none}}
+
+
+/* Correctifs visuels : plein écran, contraste et couleurs neutres */
+html,body{width:100%;max-width:none;min-height:100%;background:#f5eff8}
+body{width:100%;max-width:none;margin:0;padding-left:max(14px,env(safe-area-inset-left));padding-right:max(14px,env(safe-area-inset-right));}
+#wallpaper{position:fixed;inset:0;width:100vw;height:100dvh;z-index:-2;background-color:#f5eff8}
+#wallpaper:after{background:rgba(248,245,250,.42);backdrop-filter:blur(1px)}
+#view{width:100%;max-width:100%;min-width:0}
+section{max-width:100%;background:rgba(255,255,255,.82);border-color:rgba(220,213,226,.9);box-shadow:0 8px 24px rgba(48,40,59,.08)}
+button,.icon-button,.profile-shortcut{color:#354052;background:linear-gradient(145deg,#fff,#edf0f4);border-color:#dce1e8;box-shadow:0 4px 12px rgba(36,45,58,.08)}
+button:hover{background:linear-gradient(145deg,#f3f5f8,#e5eaf0);border-color:#cbd3de}
+button.ghost{background:#f5f6f8;border-color:#e0e4ea;color:#455064}
+button.ok{background:linear-gradient(135deg,#83d9bd,#54b795);border-color:#9cebd1;color:#10271f}
+.profile-shortcut{background:#edf1f5;color:#3f5064}
+.bot-slot{background:linear-gradient(145deg,#f9fafb,#edf1f5);border-color:#dce2e9;color:#303b4b}
+.bot-slot h2,.bot-slot h3,.bot-slot strong{color:#303b4b}
+.bot-slot p,.bot-slot small{color:#657184}
+.bot-slot .badge,.status{background:#eef1f5;color:#455064;border-color:#dce2e9}
+.status.online{color:#24785e}
+.status.offline{color:#657184}
+.notification-row.is-unread{border-color:#d5dce5;background:linear-gradient(145deg,#f1f4f7,#e8edf2)}
+.notification-row.is-read{background:rgba(255,255,255,.78)}
+.notification-button span{background:#dce8f1;color:#26394b;border-color:#fff}
+#msg{background:#273445;color:#fff;border-color:#44546a}
+.brand-mark img,.brand img{width:100%;height:100%;object-fit:cover;transform:none;border-radius:inherit}
+.auth-emblem{background:#edf1f5;color:#526174;box-shadow:0 5px 14px rgba(45,55,70,.09)}
+.auth-primary{background:linear-gradient(135deg,#e9eef4,#dce4ed);color:#354052;border-color:#d5dee8}
+input:focus,textarea:focus,select:focus{border-color:#9aaabd;box-shadow:0 0 0 3px rgba(125,145,170,.15)}
+:focus-visible{outline-color:#8295ad}
+@media(max-width:420px){body{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}}
