@@ -164,3 +164,6 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications(user_id, read_at, id);
 `);
+
+// Ratings publiques, modifiables par leur auteur.
+db.exec(`CREATE TABLE IF NOT EXISTS creator_ratings (id INTEGER PRIMARY KEY, creator_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, rater_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), created_at INTEGER NOT NULL, UNIQUE(creator_id,rater_id), CHECK(creator_id<>rater_id)); CREATE INDEX IF NOT EXISTS creator_ratings_target_idx ON creator_ratings(creator_id); CREATE TABLE IF NOT EXISTS script_ratings (id INTEGER PRIMARY KEY, script_id INTEGER NOT NULL REFERENCES scripts(id) ON DELETE CASCADE, rater_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), created_at INTEGER NOT NULL, UNIQUE(script_id,rater_id)); CREATE INDEX IF NOT EXISTS script_ratings_target_idx ON script_ratings(script_id);`);
