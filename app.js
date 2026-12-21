@@ -360,7 +360,7 @@ async function ownerConsole() {
   if(me?.role!=='owner') return say('Réservé à l’Owner.');
   try {
     const data=await api('/owner/console'); const b=data.branding||{}, p=data.protection||{};
-    $('view').innerHTML='<section class="settings-hero"><span class="badge">OWNER</span><h2>Centre de contrôle</h2><p>Personnalise Lunaria, surveille les protections et gère les sauvegardes sans manipuler de fichiers.</p></section>' +
+    $('view').innerHTML='<section class="settings-hero"><span class="badge">OWNER</span><h2>Centre de contrôle</h2><p>Personnalise Lunaria, surveille les protections et gère les sauvegardes sans manipuler de fichiers.</p></section>'+`<div class="owner-control-tabs"><button onclick="ownerPublications()">Publications</button><button onclick="ownerSystemControls()">Mode application</button><button onclick="ownerSystemControls()">Bots & tokens</button></div>` +
       '<section class="settings-section"><div class="settings-heading"><span class="settings-icon">✦</span><div><h2>Identité visuelle</h2><p>Fond et icône de l’application.</p></div></div>' +
       '<label>Nom de l’application<input id="ownerAppName" maxlength="32" value="'+esc(b.name||'Lunaria')+'"></label>' +
       '<label>Icône de l’application<input id="ownerIconFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewOwnerImage(\'ownerIconFile\',\'ownerIconPreview\')"></label><img id="ownerIconPreview" class="owner-image-preview" src="'+esc(b.icon||'/branding/icon')+'" alt="Aperçu de l’icône">' +
@@ -379,6 +379,16 @@ async function ownerConsole() {
       '<section class="settings-footer"><button class="ghost" onclick="show(\'Paramètres\')">Retour aux paramètres</button></section>';
   } catch(e) { say(e.message||'Impossible de charger le centre Owner.'); }
 }
+async function ownerPublications(){
+ if(me?.role!=='owner')return say('Réservé à l’Owner.');
+ try{const rows=await api('/owner/publications');$('view').innerHTML='<section><button class="ghost" onclick="ownerConsole()">← Centre Owner</button><h2>Publications publiques</h2><p>Valide ou retire les scripts proposés à la communauté.</p></section>'+rows.map(s=>'<section><div class="bot-slot-head"><strong>'+esc(s.title)+'</strong><span class="badge">'+(s.approved?'Publié':'En attente')+'</span></div><p>'+esc(s.description)+' · '+esc(s.author)+'</p><button onclick="ownerSetPublication('+s.id+',true)">Approuver</button><button class="ghost" onclick="ownerSetPublication('+s.id+',false)">Retirer / refuser</button></section>').join('')||'<section>Aucune publication.</section>';}catch(e){say(e.message);}
+}
+async function ownerSetPublication(id,approved){try{await api('/owner/publications/'+id,{approved},'PUT');await ownerPublications();say(approved?'Publication approuvée.':'Publication retirée.');}catch(e){say(e.message);}}
+async function ownerSystemControls(){
+ if(me?.role!=='owner')return say('Réservé à l’Owner.');
+ try{const d=await api('/owner/system-controls');$('view').innerHTML='<section><button class="ghost" onclick="ownerConsole()">← Centre Owner</button><h2>Mode de l’application</h2><p>Le compte Owner conserve l’accès pour rétablir les réglages.</p><label class="owner-toggle"><input id="ownerLockApp" type="checkbox" '+(d.lockApp?'checked':'')+'> Verrouiller les nouvelles publications communautaires</label><label class="owner-toggle"><input id="ownerLockTokens" type="checkbox" '+(d.lockTokens?'checked':'')+'> Bloquer l’ajout ou le remplacement de tokens</label><label class="owner-toggle"><input id="ownerLockBots" type="checkbox" '+(d.lockBots?'checked':'')+'> Désactiver les bots connectés et bloquer leur démarrage</label><button class="auth-primary" onclick="saveOwnerSystemControls()">Enregistrer les contrôles</button><p class="settings-note">Aucun token enregistré n’est supprimé. Le verrouillage des bots les déconnecte sans effacer leurs configurations.</p></section>';}catch(e){say(e.message);}
+}
+async function saveOwnerSystemControls(){try{await api('/owner/system-controls',{lockApp:$('ownerLockApp').checked,lockTokens:$('ownerLockTokens').checked,lockBots:$('ownerLockBots').checked},'PUT');say('Contrôles Owner enregistrés.');await ownerSystemControls();}catch(e){say(e.message);}}
 async function previewOwnerImage(inputId,previewId) { try { const data=await readProfileImage(inputId,previewId==='ownerBackgroundPreview'?1600:512,previewId==='ownerBackgroundPreview'?1000:512); if(data){$(previewId).src=data;$(previewId).hidden=false;} } catch(e){say(e.message);} }
 async function saveOwnerAppearance() {
   try { const current=await api('/owner/console'); const icon=await readProfileImage('ownerIconFile',512,512); const background=await readProfileImage('ownerBackgroundFile',1600,1000);
