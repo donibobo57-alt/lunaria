@@ -226,7 +226,7 @@ async function removeBot(slot) {
 }
 let editingCustomScriptId=null;
 function customScriptTemplate() {
-  return 'module.exports = {\n  "commands": [\n    { "name": "ping", "reply": "Pong !" },\n    { "name": "salut", "reply": "Salut ! Bienvenue sur le serveur." }\n  ]\n};';
+  return 'module.exports = {\n  "commands": [\n    { "name": "ping", "description": "Vérifie que le bot répond", "prefix": "!", "reply": "Pong !" },\n    { "name": "salut", "description": "Salue les membres", "prefix": "?", "reply": "Salut ! Bienvenue sur le serveur." }\n  ]\n};';
 }
 async function showCustomBotScripts(slot,terminal='') {
   editingCustomScriptId=null;
@@ -234,7 +234,7 @@ async function showCustomBotScripts(slot,terminal='') {
   const bot=slots.find(x=>x.slot===slot);
   $('view').innerHTML=`<section><button class="ghost" onclick="show('Bots')">← Mes bots</button><h2>Scripts JavaScript</h2><p>Bot sélectionné : <strong>${esc(bot?.tag||('Emplacement '+slot))}</strong> · ${bot?.online?'Connecté':'Hors ligne'}</p><p>Limite : 10 000 caractères pour un script associé à un bot (usage privé).</p></section>`+
   (list.map(s=>`<section class="custom-script-card"><div class="bot-slot-head"><strong>${esc(s.title)}</strong><span class="badge">${s.commandCount} commandes</span></div><p>${s.charCount} caractères · ${s.enabled?'Activé':'Désactivé'}</p><button onclick="editCustomBotScript(${slot},${s.id})">Modifier</button><button class="ghost" onclick="deleteCustomBotScript(${slot},${s.id})">Supprimer</button></section>`).join('')||'<section>Aucun script JavaScript associé à ce bot.</section>')+
-  `<section><h3 id="customScriptTitle">Créer un script</h3><label>Nom du script<input id="customScriptName" maxlength="60" placeholder="Ex. Commandes de bienvenue"></label><label>Code JavaScript<textarea id="customJsCode" rows="13" spellcheck="false"></textarea></label><p>Format JavaScript Lunaria : <code>module.exports = {"commands":[{"name":"ping","reply":"Pong !"}]};</code>. Le JavaScript libre n’est pas exécuté dans le serveur partagé.</p><button class="ghost" onclick="checkCustomBotScript(${slot})">Vérifier le code</button><button onclick="saveCustomBotScript(${slot})">Enregistrer et associer au bot</button><div id="customTerminal" class="custom-terminal" role="status">${esc(terminal||'En attente de vérification…')}</div></section>`;
+  `<section><h3 id="customScriptTitle">Créer un script</h3><label>Nom du script<input id="customScriptName" maxlength="60" placeholder="Ex. Commandes de bienvenue"></label><label>Code JavaScript<textarea id="customJsCode" rows="13" spellcheck="false"></textarea></label><p>Format JavaScript Lunaria : chaque commande peut utiliser "prefix":"!" ( !ping ), "prefix":"?" ( ?ping ), "prefix":"none" ( ping ) ou "prefix":"slash" ( /ping ). Le code arbitraire n’est jamais exécuté sur le serveur partagé.</p><button class="ghost" onclick="checkCustomBotScript(${slot})">Vérifier le code</button><button onclick="saveCustomBotScript(${slot})">Enregistrer et associer au bot</button><div id="customTerminal" class="custom-terminal" role="status">${esc(terminal||'En attente de vérification…')}</div></section>`;
   $('customJsCode').value=customScriptTemplate();
 }
 async function checkCustomBotScript(slot) {
@@ -312,7 +312,7 @@ async function readGithubFile(path) {
   const {owner,name,branch}=githubRepoState;
   const file=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/read?ref='+encodeURIComponent(branch)+'&path='+encodeURIComponent(path));
   const target=$('githubFilePreview');
-  if(target) target.innerHTML='<h3>'+esc(file.path)+'</h3><pre>'+esc(file.content)+'</pre><p>Lecture seule : le code importé n’est jamais exécuté par Lunaria.</p>';
+  if(target) target.innerHTML='<h3>'+esc(file.path)+'</h3><pre>'+esc(file.content)+'</pre><p>Lecture seule : le code importé n’est jamais exécuté par Lunaria. Utilise « Importer comme commandes slash » pour convertir les fichiers compatibles.</p>';
 }
 
 function field(id, label, value, type = 'text') {
