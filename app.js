@@ -206,7 +206,7 @@ async function addFriend() {
   await friends();
 }
 async function acceptFriend(id) {
-  await api(`/friends/${id}/accept`);
+  await api(`/friends/${id}/accept`, {}, 'POST');
   say('Demande acceptée');
   await friends();
 }
