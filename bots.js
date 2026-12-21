@@ -6,6 +6,7 @@ const { db } = require('./db');
 if (!process.env.SECRET) throw new Error('Définis SECRET sur le serveur');
 const key = crypto.scryptSync(process.env.SECRET, 'lunaria', 32);
 const bots = new Map();
+const connectedAt = new Map();
 const botKey = (userId, slot) => userId + ':' + slot;
 function encrypt(text) {
   const iv = crypto.randomBytes(12);
@@ -45,11 +46,22 @@ function stop(userId, slot) {
   const key = botKey(userId, slot);
   bots.get(key)?.destroy();
   bots.delete(key);
+  connectedAt.delete(key);
+  db.prepare('UPDATE bot_slots SET connected_at=NULL WHERE user_id=? AND slot=?').run(userId,slot);
 }
 async function start(userId, slot, encrypted) {
   stop(userId, slot);
   const client = new Client({ intents: [I.Guilds, I.GuildMembers, I.GuildMessages, I.MessageContent], allowedMentions: { parse: [] } });
   const recent = new Map();
+  client.once('ready', () => {
+    const startedAt=Date.now();
+    connectedAt.set(botKey(userId,slot),startedAt);
+    db.prepare('UPDATE bot_slots SET connected_at=? WHERE user_id=? AND slot=?').run(startedAt,userId,slot);
+  });
+  client.on('shardDisconnect', () => {
+    connectedAt.delete(botKey(userId,slot));
+    db.prepare('UPDATE bot_slots SET connected_at=NULL WHERE user_id=? AND slot=?').run(userId,slot);
+  });
   async function sendMemberNotice(member, kind) {
     if (!member.guild) return;
     const rows=db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id
@@ -87,9 +99,10 @@ async function start(userId, slot, encrypted) {
 }
 function getProfile(userId, slot) {
   const client = bots.get(botKey(userId, slot));
-  if (!client?.user) return { slot, online: false };
-  return { slot, online: true, id: client.user.id, tag: client.user.tag,
-    avatar: client.user.displayAvatarURL(), servers: client.guilds.cache.size };
+  if (!client?.isReady()) return { slot, online: false, uptimeMs: 0, connectedSince: null };
+  const startedAt=connectedAt.get(botKey(userId,slot)) || Date.now();
+  return { slot, online: true, uptimeMs: Math.max(0,Date.now()-startedAt), connectedSince: startedAt,
+    id: client.user.id, tag: client.user.tag, avatar: client.user.displayAvatarURL(), servers: client.guilds.cache.size };
 }
 const defaultScripts = [
   ['Bienvenue & aide','10 commandes utiles : aide, présentation, règles et liens de la communauté.','bot',{commands:[['help','Voici les commandes disponibles : !help, !rules, !about, !ping, !server, !member, !invite, !support, !report, !thanks.'],['rules','Consulte les règles de ton serveur et respecte les autres membres.'],['about','Je suis un bot configuré avec Lunaria.'],['ping','Pong ! Le bot répond correctement.'],['server','Bienvenue sur ce serveur !'],['member','Bienvenue dans la communauté !'],['invite','Demande à un administrateur le lien d’invitation officiel.'],['support','Contacte un modérateur si tu as besoin d’aide.'],['report','Pour signaler un problème, contacte l’équipe de modération.'],['thanks','Avec plaisir !']].map(([name,reply])=>({name,reply}))}],
