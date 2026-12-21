@@ -464,8 +464,7 @@ async function saveProfile() {
       color2:me.color2||'#f4b6c8',
       background:me.background||''
     };
-    await api('/profile',body,'PUT');
-    me=await api('/me');
+    me=await api('/profile',body,'PUT');
     await profile();
     say('Profil enregistré sur ton compte.');
   } catch(error) {
@@ -514,7 +513,7 @@ async function rateScript(id,rating,creatorId) { await api('/scripts/'+id+'/rati
 async function shop(type) {
   const list=(await api('/scripts')).filter(s=>s.type===type), staff=me.role!=='member';
   const example=type==='protect'?{category:'Sécurité',icon:'🛡️',antiLink:true,antiSpam:true,badWords:[],commands:[]}:{category:'Communauté',icon:'✨',commands:[{name:'salut',description:'Répond au message de bienvenue',question:'Comment souhaites-tu être accueilli ?',reply:'Coucou ! Bienvenue dans la communauté.'}],antiLink:false,antiSpam:false,badWords:[]};
-  $('view').innerHTML=`<section><h2>${type==='protect'?'Protection':'Bibliothèque de scripts'}</h2><p>Crée tes propres packs, modifie-les et garde-les privés ou propose-les à la communauté. Jusqu’à 100 commandes par script · 15 000 caractères pour l’Owner, 10 000 pour les autres comptes.</p>
+  $('view').innerHTML=`<section><h2>${type==='protect'?'Protection':'Bibliothèque de scripts'}</h2><p>Crée tes propres packs, modifie-les et garde-les privés ou propose-les à la communauté. Jusqu’à 100 commandes par script · 15 000 caractères pour la communauté · 10 000 en privé.</p>
     <button class="${type==='bot'?'':'ghost'}" onclick="show('Scripts')">Communauté</button><button class="${type==='protect'?'':'ghost'}" onclick="show('Protection')">Protection</button></section>`+
   (list.map(s=>`<section><div class="bot-slot-head"><span class="badge">${esc(s.content.category||s.type)}${s.title==='Lunaria Protect' && !(s.content.commands||[]).length?' · Protections configurables': ' · '+(s.content.commands?.length||0)+'/100'}</span><span>${s.visibility==='private'?'Privé':s.approved?'Communauté':'En attente'}</span></div><h3>${esc(s.content.icon||'✨')} ${esc(s.title)}</h3><p>${esc(s.description)}<br>Par <button class="text-link" onclick="creatorProfile(${s.authorId})">${esc(s.author)}</button></p><div class="creator-meta">★ ${Number(s.rating||0).toFixed(1)} / 5 · ${s.ratingCount} avis</div>${s.authorId!==me.id&&s.visibility==='community'&&s.approved?'<div class="star-rating">'+Array.from({length:5},(_,i)=>'<button class="star-button" onclick="rateScript('+s.id+','+(i+1)+','+s.authorId+')">'+(i<Number(s.myRating||0)?'★':'☆')+'</button>').join('')+'</div>':''}
     <details><summary>Afficher les commandes et descriptions</summary>${(s.content.commands||[]).map(c=>`<details class="command-detail"><summary>!${esc(c.name)} — ${esc(c.description||'Sans description')}</summary><p>${esc(c.question||'')}</p><p><strong>Réponse :</strong> ${esc(c.reply)}</p></details>`).join('')||'<p>Aucune commande dans ce pack.</p>'}<details><summary>Options de protection</summary><pre>${esc(JSON.stringify({antiLink:s.content.antiLink,antiSpam:s.content.antiSpam,badWords:s.content.badWords},null,2))}</pre></details></details>
@@ -524,9 +523,10 @@ async function shop(type) {
   </section>`).join('')||'<section>Aucun script pour le moment.</section>')+
   `<section><h2 id="scriptFormTitle">Créer un script</h2><p>Éditeur structuré : les commandes restent des réponses textuelles, le code importé n’est jamais exécuté.</p>
     ${field('title','Titre','')}${field('desc','Description','')}${field('category','Catégorie',type==='protect'?'Sécurité':'Communauté')}${field('scriptIcon','Icône (emoji)','✨')}
-    <label>Commandes JSON (100 maximum)<textarea id="code" rows="12" placeholder=""></textarea></label>
-    <p>Chaque commande utilise name, description, question et reply. Exemple : !salut.</p>
-    <label>Publication<select id="visibility"><option value="private">Privé · visible uniquement par moi</option><option value="community">Proposer à la communauté</option></select></label>
+    <label>Script JavaScript Lunaria (.js)<textarea id="code" rows="12" spellcheck="false" placeholder='module.exports = {"commands":[{"name":"salut","reply":"Bienvenue !"}]};' oninput="updateScriptCharacterCount()"></textarea></label>
+    <p>JavaScript Lunaria : syntaxe vérifiée, commandes déclaratives. 100 commandes maximum.</p>
+    <label>Publication<select id="visibility" onchange="updateScriptCharacterCount()"><option value="private">Pour soi-même · privé</option><option value="community">Pour la communauté</option></select></label>
+    <p id="scriptCharacterCount" class="script-character-count" aria-live="polite">0 / 10 000 caractères</p>
     <button id="scriptSaveButton" onclick="publish('${type}')">Créer le script</button><button class="ghost" onclick="resetScriptEditor('${type}')">Nouveau</button>
   </section>`;
 }
@@ -549,6 +549,8 @@ function resetScriptEditor(type) {
   editingScriptId=null;
   $('title').value=''; $('desc').value=''; $('category').value=type==='protect'?'Sécurité':'Communauté'; $('scriptIcon').value='✨';
   $('code').value='';
+  if($('visibility')) $('visibility').value='private';
+  updateScriptCharacterCount();
   $('scriptFormTitle').textContent='Créer un script'; $('scriptSaveButton').textContent='Créer le script';
 }
 async function editScript(id) {
@@ -556,7 +558,8 @@ async function editScript(id) {
   if(!s) return say('Script introuvable');
   editingScriptId=id;
   $('title').value=s.title; $('desc').value=s.description; $('category').value=s.content.category||'Communauté'; $('scriptIcon').value=s.content.icon||'✨';
-  $('code').value=JSON.stringify(s.content,null,2); $('visibility').value=s.visibility;
+  $('code').value='module.exports = '+JSON.stringify(s.content,null,2)+';'; $('visibility').value=s.visibility;
+  updateScriptCharacterCount();
   $('scriptFormTitle').textContent='Modifier : '+s.title; $('scriptSaveButton').textContent='Enregistrer les modifications';
   $('scriptFormTitle').scrollIntoView({behavior:'smooth'});
 }
@@ -564,12 +567,26 @@ async function deleteScript(id) {
   if(!confirm('Supprimer définitivement ce script ?')) return;
   await api('/scripts/'+id,null,'DELETE'); say('Script supprimé'); await show(page);
 }
+function parseScriptEditor(source) {
+  const text=String(source||'').trim().replace(/^module\\.exports\\s*=\\s*/,'').replace(/;\\s*$/,'');
+  return JSON.parse(text);
+}
+function updateScriptCharacterCount() {
+  const code=$('code'), visibility=$('visibility'), counter=$('scriptCharacterCount');
+  if(!code||!counter) return;
+  const limit=visibility?.value==='community'?15000:10000;
+  const count=Array.from(code.value).length;
+  counter.textContent=count.toLocaleString('fr-FR')+' / '+limit.toLocaleString('fr-FR')+' caractères';
+  counter.classList.toggle('over-limit',count>limit);
+}
 async function publish(type) {
   let content;
-  try { content=JSON.parse($('code').value); } catch { return say('La configuration JSON contient une erreur'); }
+  const source=$('code').value, visibility=$('visibility').value, limit=visibility==='community'?15000:10000;
+  if(Array.from(source).length>limit) return say('Script trop long : '+limit.toLocaleString('fr-FR')+' caractères maximum pour cette publication.');
+  try { content=parseScriptEditor(source); } catch { return say('Erreur JavaScript : utilise module.exports = {"commands":[{"name":"salut","reply":"Bienvenue !"}]};'); }
   content.category=$('category').value.trim(); content.icon=$('scriptIcon').value.trim();
   if(!Array.isArray(content.commands)||content.commands.length>100) return say('Ajoute une liste de 100 commandes maximum');
-  const payload={type,content,title:$('title').value.trim(),description:$('desc').value.trim(),visibility:$('visibility').value};
+  const payload={type,content,title:$('title').value.trim(),description:$('desc').value.trim(),visibility};
   if(editingScriptId) await api('/scripts/'+editingScriptId,payload,'PUT');
   else await api('/scripts',payload);
   editingScriptId=null; await show(page); say(me.role==='member'?'Script envoyé aux admins':'Script enregistré');
