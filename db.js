@@ -9,6 +9,8 @@ db.exec(`
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  handle TEXT NOT NULL DEFAULT '',
+  email TEXT UNIQUE COLLATE NOCASE,
   salt TEXT NOT NULL,
   hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member','admin','owner')),
@@ -19,6 +21,13 @@ CREATE TABLE IF NOT EXISTS users (
   color2 TEXT NOT NULL DEFAULT '#f4b6c8',
   background TEXT NOT NULL DEFAULT '',
   token TEXT
+);
+CREATE TABLE IF NOT EXISTS email_verifications (
+  email TEXT PRIMARY KEY COLLATE NOCASE,
+  code_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  sent_at INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS scripts (
   id INTEGER PRIMARY KEY,
@@ -88,6 +97,24 @@ const hashPassword = (password, salt) =>
 try { db.exec("ALTER TABLE scripts ADD COLUMN visibility TEXT NOT NULL DEFAULT 'community'"); } catch (error) {
   if (!String(error.message).includes('duplicate column')) throw error;
 }
+
+// Identifiants publics et email vérifié (migration sans perte des comptes existants).
+try { db.exec("ALTER TABLE users ADD COLUMN handle TEXT NOT NULL DEFAULT ''"); } catch (error) {
+  if (!String(error.message).includes('duplicate column')) throw error;
+}
+try { db.exec("ALTER TABLE users ADD COLUMN email TEXT"); } catch (error) {
+  if (!String(error.message).includes('duplicate column')) throw error;
+}
+db.prepare("UPDATE users SET handle=lower(name) WHERE handle='' OR handle IS NULL").run();
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_handle_unique ON users(handle COLLATE NOCASE)");
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(email COLLATE NOCASE) WHERE email IS NOT NULL");
+db.exec(`CREATE TABLE IF NOT EXISTS email_verifications (
+  email TEXT PRIMARY KEY COLLATE NOCASE,
+  code_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  sent_at INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0
+)`);
 
 // Durée de connexion du bot : null quand il est hors ligne.
 try { db.exec("ALTER TABLE bot_slots ADD COLUMN connected_at INTEGER"); } catch (error) {
