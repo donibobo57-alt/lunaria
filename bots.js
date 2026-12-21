@@ -70,7 +70,7 @@ async function start(userId, slot, encrypted) {
       WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot);
     for (const row of rows) {
       let cfg; try { cfg=clean(JSON.parse(row.content)); } catch { continue; }
-    welcomeChannelId: /^\d{17,20}$/.test(String(s.welcomeChannelId||'')) ? String(s.welcomeChannelId) : '',
+      const channelId=kind==='welcome'?cfg.welcomeChannelId:cfg.farewellChannelId;
       const template=kind==='welcome'?cfg.welcomeMessage:cfg.farewellMessage;
       if(!channelId || !template) continue;
       const channel=await member.guild.channels.fetch(channelId).catch(()=>null);
@@ -131,9 +131,44 @@ const defaultScripts = [
 function seedDefaultScripts() {
   const owner=db.prepare("SELECT id FROM users WHERE role='owner'").get();
   if(!owner) return;
-  const exists=db.prepare('SELECT 1 FROM scripts WHERE author_id=? AND title=?');
-  const insert=db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,1,\'community\')');
-  const tx=db.transaction(()=>defaultScripts.forEach(([title,description,type,content])=>{if(!exists.get(owner.id,title))insert.run(owner.id,title,description,type,JSON.stringify(clean(content)));}));
+  const insert=db.prepare("INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,1,'community')");
+  const find=db.prepare('SELECT id FROM scripts WHERE author_id=? AND title=? AND type=?');
+  const groups=['bot','protect'];
+  const tx=db.transaction(()=>{
+    for(const type of groups) {
+      const legacy=defaultScripts.filter(item=>item[2]===type);
+      const oldNames=legacy.map(item=>item[0]);
+      const oldRows=oldNames.length
+        ? db.prepare("SELECT id,title FROM scripts WHERE author_id=? AND type=? AND title IN ("+oldNames.map(()=>'?').join(',')+")").all(owner.id,type,...oldNames)
+        : [];
+      let content;
+      if(type==='bot') {
+        content=clean({category:'Commandes générales',icon:'✨',commands:legacy.flatMap(item=>clean(item[3]).commands)});
+      } else {
+        const configs=legacy.map(item=>clean(item[3]));
+        content=clean({
+          category:'Protection complète',icon:'🛡️',commands:[],
+          antiLink:configs.some(x=>x.antiLink),
+          antiSpam:configs.some(x=>x.antiSpam),
+          badWords:[...new Set(configs.flatMap(x=>x.badWords))]
+        });
+      }
+      const title=type==='bot'?'Lunaria Bot':'Lunaria Protect';
+      let target=find.get(owner.id,title,type);
+      if(!target) {
+        const result=insert.run(owner.id,title,
+          type==='bot'?'Pack unique regroupant les commandes générales, communautaires, outils et réponses.':'Pack unique regroupant les protections anti-liens, anti-spam et filtres configurables.',
+          type,JSON.stringify(content));
+        target={id:Number(result.lastInsertRowid)};
+      }
+      for(const old of oldRows) {
+        if(old.id===target.id) continue;
+        db.prepare('INSERT OR IGNORE INTO bot_installs(user_id,slot,script_id) SELECT user_id,slot,? FROM bot_installs WHERE script_id=?').run(target.id,old.id);
+        db.prepare('INSERT OR IGNORE INTO installs(user_id,script_id) SELECT user_id,? FROM installs WHERE script_id=?').run(target.id,old.id);
+        db.prepare('DELETE FROM scripts WHERE id=? AND author_id=?').run(old.id,owner.id);
+      }
+    }
+  });
   tx();
 }
 

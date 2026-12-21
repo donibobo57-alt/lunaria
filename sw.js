@@ -1,12 +1,13 @@
 'use strict';
-const CACHE_NAME = 'lunaria-shell-v2';
+const CACHE_NAME = 'lunaria-shell-v3';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/style.css',
   '/app.js',
   '/manifest.json',
-  '/assets/lunaria_icon.jpg'
+  '/assets/lunaria_icon.jpg',
+  '/1797862626693.jpg'
 ];
 
 self.addEventListener('install', event => {
