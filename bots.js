@@ -150,7 +150,7 @@ function seedDefaultScripts() {
           category:'Protection complète',icon:'🛡️',commands:[],
           antiLink:configs.some(x=>x.antiLink),
           antiSpam:configs.some(x=>x.antiSpam),
-          badWords:[...new Set(configs.flatMap(x=>x.badWords))]
+          badWords:[]
         });
       }
       const title=type==='bot'?'Lunaria Bot':'Lunaria Protect';
