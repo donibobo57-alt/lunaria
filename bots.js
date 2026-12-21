@@ -45,7 +45,7 @@ function clean(s) {
     badWords: list(s.badWords).slice(0, 100).map(w => String(w).toLowerCase().slice(0, 60)).filter(Boolean)
   };
 }
-function scriptCharacterLimit(user) { return user?.role === 'owner' ? 15000 : 10000; }
+function scriptCharacterLimit(user, visibility='private') { return visibility === 'community' ? 15000 : 10000; }
 function parseLunariaJavaScript(source,user) {
   if(typeof source!=='string' || !source.trim()) throw new Error('Le code JavaScript est vide.');
   const size=Array.from(source).length, limit=scriptCharacterLimit(user);
@@ -66,9 +66,9 @@ function parseLunariaJavaScript(source,user) {
   });
   return {commands,size,limit};
 }
-function validateScriptSize(config, user) {
+function validateScriptSize(config, user, visibility='private') {
   const size=Array.from(JSON.stringify(config)).length;
-  const limit=scriptCharacterLimit(user);
+  const limit=scriptCharacterLimit(user,visibility);
   if(size>limit) throw new Error('Script trop volumineux : '+size+' caractères. Limite : '+limit+' caractères.');
   return config;
 }
@@ -322,8 +322,8 @@ function registerRoutes(app, route) {
   route('post', '/scripts', (req,user) => {
     const {title,description,type,content}=req.body||{};
     if(!title||!description) throw new Error('Titre et description obligatoires');
-    const config=validateScriptSize(clean(content),user);
     const visibility=req.body.visibility==='private'?'private':'community';
+    const config=validateScriptSize(clean(content),user,visibility);
     db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,?,?)')
       .run(user.id,String(title).slice(0,60),String(description).slice(0,300),type==='protect'?'protect':'bot',JSON.stringify(config),visibility==='private'||user.role!=='member'?1:0,visibility);
   });
@@ -332,8 +332,8 @@ function registerRoutes(app, route) {
     const current=db.prepare('SELECT * FROM scripts WHERE id=? AND author_id=?').get(id,user.id);
     if(!current) throw new Error('Script introuvable ou accès refusé');
     if(!body.title || !body.description) throw new Error('Titre et description obligatoires');
-    const config=validateScriptSize(clean(body.content),user);
     const visibility=body.visibility==='private'?'private':'community';
+    const config=validateScriptSize(clean(body.content),user,visibility);
     db.prepare('UPDATE scripts SET title=?,description=?,content=?,visibility=?,approved=? WHERE id=? AND author_id=?')
       .run(String(body.title).trim().slice(0,60),String(body.description).trim().slice(0,300),JSON.stringify(config),visibility,visibility==='private'||user.role!=='member'?1:0,id,user.id);
   });
@@ -354,13 +354,13 @@ function registerRoutes(app, route) {
     const response=await fetch(apiUrl,{headers:{Accept:'application/vnd.github+json','User-Agent':'Lunaria-App'}});
     if(!response.ok) throw new Error(response.status===404?'Fichier introuvable ou dépôt privé':'Impossible de lire ce dépôt GitHub');
     const file=await response.json();
-    const limit=scriptCharacterLimit(user);
+    const visibility=req.body.visibility==='private'?'private':'community';
+    const limit=scriptCharacterLimit(user,visibility);
     if(file.type!=='file' || !file.content || file.size>limit*4) throw new Error('Le fichier doit être un fichier JSON de '+limit+' caractères maximum.');
     const decoded=Buffer.from(file.content.replace(/\s/g,''),'base64').toString('utf8');
     if(Array.from(decoded).length>limit) throw new Error('Script trop volumineux : limite de '+limit+' caractères.');
-    let config; try { config=validateScriptSize(clean(JSON.parse(decoded)),user); } catch(error) { if(error.message.includes('volumineux')||error.message.includes('Limite')) throw error; throw new Error('Le fichier doit contenir une configuration JSON Lunaria valide'); }
+    let config; try { config=validateScriptSize(clean(JSON.parse(decoded)),user,visibility); } catch(error) { if(error.message.includes('volumineux')||error.message.includes('Limite')) throw error; throw new Error('Le fichier doit contenir une configuration JSON Lunaria valide'); }
     if(!title||!description) throw new Error('Titre et description obligatoires');
-    const visibility=req.body.visibility==='private'?'private':'community';
     db.prepare('INSERT INTO scripts(author_id,title,description,type,content,approved,visibility) VALUES(?,?,?,?,?,?,?)')
       .run(user.id,String(title).slice(0,60),String(description).slice(0,300),type==='protect'?'protect':'bot',JSON.stringify(config),visibility==='private'||user.role!=='member'?1:0,visibility);
   });
