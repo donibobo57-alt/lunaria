@@ -459,18 +459,22 @@ async function listAllBackups() {
 async function bootstrapRemoteBackup() {
   if(!SUPABASE_KEY) return;
   try {
+    const remoteBackups=await listRemoteBackups();
+    if(!remoteBackups.length) {
+      const created=await createFullBackup('initial-remote');
+      if(created.remote) console.log('[Lunaria] Première sauvegarde chiffrée envoyée vers Supabase.');
+      else console.error('[Lunaria] Première sauvegarde conservée uniquement localement:',created.remoteError);
+      return;
+    }
     const localUsers=db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
     const hasOtherData=BACKUP_TABLES.filter(t=>t!=='users'&&t!=='settings').some(t=>db.prepare('SELECT COUNT(*) AS n FROM "'+t+'"').get().n>0) || db.prepare("SELECT COUNT(*) AS n FROM settings WHERE key!='credit'").get().n>0;
     if(localUsers<=1 && !hasOtherData) {
-      const remote=(await listRemoteBackups())[0];
-      if(remote) {
-        const snapshot=await downloadRemoteBackup(remote.name);
-        restoreSnapshot(snapshot);
-        console.log('[Lunaria] Données restaurées depuis la sauvegarde Supabase chiffrée.');
-      }
+      const snapshot=await downloadRemoteBackup(remoteBackups[0].name);
+      restoreSnapshot(snapshot);
+      console.log('[Lunaria] Données restaurées depuis la sauvegarde Supabase chiffrée.');
     }
   } catch(error) {
-    console.error('[Lunaria] Restauration distante ignorée:',error.message);
+    console.error('[Lunaria] Initialisation des sauvegardes Supabase impossible:',error.message);
   }
 }
 route('get','/branding',(req,user)=>({name:readSetting('app_name','Lunaria'),background:readSetting('app_background',''),icon:'/branding/icon'}));
