@@ -130,20 +130,38 @@ async function start(userId, slot, encrypted) {
 });
   client.on('guildMemberRemove', member => sendMemberNotice(member,'farewell'));
   client.on('messageCreate', async m => {
-    if (m.author.bot || !m.guild) return;
-    const scripts = db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id
-      WHERE i.user_id=? AND i.slot=? AND s.approved=1`).all(userId, slot).map(r => JSON.parse(r.content));
-    const text = m.content.toLowerCase(), who = m.guild.id + ':' + m.author.id, now = Date.now();
-    const times = [...(recent.get(who) || []).filter(t => now - t < 5000), now];
-    recent.set(who, times);
-    const protectedMember = m.member?.permissions.has('ManageMessages');
-    const blocked = !protectedMember && scripts.some(s =>
-      (s.antiLink && /https?:\/\/|discord\.gg\//.test(text)) ||
-      (s.antiSpam && times.length > 5) || s.badWords.some(w => text.includes(w)));
-    if (blocked) { await m.delete().catch(() => {}); return; }
-    const customCommands=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json);}catch{return [];}});
-    const command = customCommands.find(c=>text==='!'+c.name) || scripts.flatMap(s => s.commands).find(c => text === '!' + c.name);
-    if (command) await m.reply(command.reply).catch(() => {});
+    try {
+      if (m.author.bot || !m.guild) return;
+      const rawContent=String(m.content||'').trim();
+      if (!rawContent) {
+        console.warn('[Lunaria] Message reçu sans contenu lisible. Vérifie l’intention privilégiée Message Content Intent dans le portail Discord. Bot '+userId+':'+slot);
+        return;
+      }
+      const scripts = db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id
+        WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId, slot)
+        .map(r => { try { return clean(JSON.parse(r.content)); } catch(error) { console.error('[Lunaria] Script associé invalide:',error.message); return null; } })
+        .filter(Boolean);
+      const text = rawContent.toLowerCase().replace(/\s+/g,' ').trim();
+      const commandText = text.replace(new RegExp('^<@!?'+client.user.id+'\\s*>\\s*'),'').replace(/^!/, '').trim();
+      const who = m.guild.id + ':' + m.author.id, now = Date.now();
+      const times = [...(recent.get(who) || []).filter(t => now - t < 5000), now];
+      recent.set(who, times);
+      const protectedMember = m.member?.permissions.has('ManageMessages');
+      const blocked = !protectedMember && scripts.some(s =>
+        (s.antiLink && /https?:\/\/|discord\.gg\//.test(text)) ||
+        (s.antiSpam && times.length > 5) || (s.badWords||[]).some(w => text.includes(w)));
+      if (blocked) { await m.delete().catch(error => console.warn('[Lunaria] Suppression impossible:',error.message)); return; }
+      const customCommands=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot)
+        .flatMap(row=>{try{return JSON.parse(row.commands_json);}catch(error){console.error('[Lunaria] Commandes JS enregistrées invalides:',error.message);return [];}});
+      const command = customCommands.find(c=>commandText===String(c.name||'').toLowerCase()) ||
+        scripts.flatMap(s => s.commands||[]).find(c => commandText === String(c.name||'').toLowerCase());
+      if (command) {
+        await m.reply({content:String(command.reply||''),allowedMentions:{parse:[]}})
+          .catch(error=>console.error('[Lunaria] Réponse de commande impossible ('+command.name+'):',error.message));
+      }
+    } catch(error) {
+      console.error('[Lunaria] Erreur du gestionnaire messageCreate pour '+userId+':'+slot+':',error.stack||error.message);
+    }
   });
   await client.login(decrypt(encrypted));
   bots.set(botKey(userId, slot), client);
