@@ -74,11 +74,10 @@ async function beginRegistration() {
   registrationDraft=draft;
   $('view').innerHTML=`<section class="auth-card"><div class="auth-emblem">✉</div><h2>Vérifie ton email</h2><p>Un code à 6 chiffres a été envoyé à <strong>${esc(draft.email)}</strong>. Il expire dans 10 minutes.</p>
     <label>Code reçu<input id="regCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000"></label>
-    <h3>Personnalise ton profil</h3><p>Tu peux déjà choisir ton avatar, ta bannière, ta bio et tes couleurs.</p>
-    <label>Photo de profil<input id="regAvatar" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regAvatar','regAvatarPreview')"></label><img id="regAvatarPreview" class="upload-preview avatar-preview" alt="Aperçu de la photo" hidden>
-    <label>Bannière<input id="regBanner" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regBanner','regBannerPreview')"></label><img id="regBannerPreview" class="upload-preview banner-preview" alt="Aperçu de la bannière" hidden>
+    <h3>Personnalise ton profil</h3><p>Choisis une photo et une bannière si tu le souhaites. Tu peux aussi laisser ces champs vides.</p>
+    <label>Choisissez votre photo de profil<input id="regAvatar" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regAvatar','regAvatarPreview')"></label><img id="regAvatarPreview" class="upload-preview avatar-preview" alt="Aperçu de la photo" hidden>
+    <label>Choisissez votre bannière<input id="regBanner" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('regBanner','regBannerPreview')"></label><img id="regBannerPreview" class="upload-preview banner-preview" alt="Aperçu de la bannière" hidden>
     <label>Bio<textarea id="regBio" maxlength="190" placeholder="Quelques mots sur toi…"></textarea></label>
-    <div class="color-pair"><label>Couleur 1<input id="regColor1" type="color" value="#d9c7f5"></label><label>Couleur 2<input id="regColor2" type="color" value="#f3c9dc"></label></div>
     <button class="auth-primary" onclick="completeRegistration()">Vérifier et créer mon compte</button>
     <button class="ghost" onclick="showRegister()">Recommencer</button></section>`;
   } catch(error) { say(error.message || 'Impossible de commencer l’inscription.'); }
@@ -115,7 +114,7 @@ async function completeRegistration() {
     if(!registrationDraft) return showRegister();
     const avatar=await readProfileImage('regAvatar',480,480);
     const banner=await readProfileImage('regBanner',1280,480);
-    const payload={...registrationDraft,code:$('regCode').value.trim(),avatar,banner,bio:$('regBio').value.trim(),color1:$('regColor1').value,color2:$('regColor2').value};
+    const payload={...registrationDraft,code:$('regCode').value.trim(),avatar,banner,bio:$('regBio').value.trim()};
     const data=await api('/register/complete',payload);
     registrationDraft=null; remember(data.session); await show('Profil');
   } catch(error) { say(error.message || 'Impossible de terminer la création du compte.'); }
@@ -229,9 +228,9 @@ async function sendMessage(id, name) {
 }
 
 async function profile() {
-  $('view').innerHTML = `<section class="profile" style="--c1:${esc(me.color1)};--c2:${esc(me.color2)}">
-    <div class="banner" id="banner" style="background-image:linear-gradient(120deg,${esc(me.color1)},${esc(me.color2)})"></div>
-    <div class="body"><img class="avatar" src="${esc(me.avatar || 'assets/lunaria_icon.jpg')}" alt="">
+  $('view').innerHTML = `<section class="profile">
+    <div class="banner" id="banner" style="background-color:#e9e5ee"></div>
+    <div class="body">${me.avatar ? `<img class="avatar" src="${esc(me.avatar)}" alt="Photo de profil">` : '<div class="avatar avatar-empty" aria-label="Aucune photo de profil"></div>'}
     <h2>${esc(me.name)}</h2><p class="profile-handle">@${esc(me.handle||me.name)}</p><span class="badge">${esc(me.role)}</span><p>${esc(me.bio || 'Bienvenue sur Lunaria.')}</p>
     <button onclick="show('Paramètres')">Modifier mon profil</button></div></section>
     <section><h2>Mes bots</h2><p>Gère tes trois emplacements depuis une page dédiée.</p><button onclick="show('Bots')">Ouvrir mes bots</button></section>
@@ -324,11 +323,10 @@ function settings() {
     ${field('name', 'Pseudo', me.name)}
     ${field('handle', 'Identifiant @ (2 à 32 caractères)', me.handle||me.name)}
     ${field('bio', 'Bio', me.bio)}
-    <label>Photo de profil<input id="avatarFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('avatarFile','avatarPreview')"></label>
-    <img id="avatarPreview" class="upload-preview avatar-preview" src="${esc(me.avatar||'assets/lunaria_icon.jpg')}" alt="Aperçu avatar">
-    <label>Bannière<input id="bannerFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('bannerFile','bannerPreview')"></label>
-    <img id="bannerPreview" class="upload-preview banner-preview" src="${esc(me.banner||'')}" alt="Aperçu bannière" ${me.banner?'':'hidden'}>
-    <div class="color-pair"><label>Couleur 1<input id="color1" type="color" value="${esc(me.color1)}"></label><label>Couleur 2<input id="color2" type="color" value="${esc(me.color2)}"></label></div>
+    <label>Choisissez votre photo de profil<input id="avatarFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('avatarFile','avatarPreview')"></label>
+    <img id="avatarPreview" class="upload-preview avatar-preview" src="${esc(me.avatar||'')}" alt="Aperçu de la photo de profil" ${me.avatar?'':'hidden'}>
+    <label>Choisissez votre bannière<input id="bannerFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewProfileFile('bannerFile','bannerPreview')"></label>
+    <img id="bannerPreview" class="upload-preview banner-preview" src="${esc(me.banner||'')}" alt="Aperçu de la bannière" ${me.banner?'':'hidden'}>
     <button class="auth-primary" onclick="saveProfile()">Enregistrer mon profil</button></section>
   <section><h2>Application</h2>
     <p>Retrouve ici les fonctions qui étaient dans la barre du haut.</p>
@@ -354,7 +352,7 @@ async function saveProfile() {
   try {
     const avatar=await readProfileImage('avatarFile',480,480);
     const banner=await readProfileImage('bannerFile',1280,480);
-    const body={name:$('name').value.trim(),handle:$('handle').value.trim(),bio:$('bio').value.trim(),avatar:avatar||me.avatar||'',banner:banner||me.banner||'',color1:$('color1').value,color2:$('color2').value};
+    const body={name:$('name').value.trim(),handle:$('handle').value.trim(),bio:$('bio').value.trim(),avatar:avatar||me.avatar||'',banner:banner||me.banner||'',color1:me.color1||'#b9a6e0',color2:me.color2||'#f4b6c8'};
     await api('/profile',body,'PUT');
     await show('Profil');
     say('Profil enregistré');
@@ -459,7 +457,7 @@ async function installLunaria() {
   }
   say('Sur Android : ouvre le menu du navigateur puis choisis « Installer l’application » ou « Ajouter à l’écran d’accueil ».');
 }
-async function updateLunaria() {
+async async function updateLunaria() {
   if(!('serviceWorker' in navigator)) return say('Les mises à jour automatiques ne sont pas disponibles dans ce navigateur.');
   try {
     const reg=appServiceWorker || await navigator.serviceWorker.getRegistration('/');
