@@ -147,3 +147,16 @@ html{overflow-y:auto;overscroll-behavior-y:contain}body{overflow-x:hidden;overfl
 .private-chat{scroll-behavior:smooth;overscroll-behavior:contain}
 .message{overflow-wrap:anywhere;word-break:break-word}
 @media(max-width:520px){.chat-actions{align-items:stretch}.chat-actions button{width:100%;margin-right:0}}
+
+
+/* Cohérence site / application Android : navigation compacte et défilable */
+nav{max-width:calc(100vw - 20px);padding-bottom:max(7px,env(safe-area-inset-bottom))}
+nav button{touch-action:pan-x;min-height:42px}
+nav button:focus-visible{outline-offset:-2px}
+@media(max-width:520px){
+  body{padding-bottom:calc(118px + env(safe-area-inset-bottom))}
+  nav{bottom:calc(8px + env(safe-area-inset-bottom));border-radius:18px}
+  nav button{min-width:76px;font-size:11px}
+  .topbar{gap:8px}
+  .top-actions{gap:6px}
+}
