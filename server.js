@@ -101,6 +101,106 @@ function emailCodeHash(email, code) {
   return crypto.createHmac('sha256', secret).update(email.toLowerCase() + ':' + code).digest('hex');
 }
 
+async function sendEmailWithProviders({ to, subject, text, html }) {
+  const from = String(process.env.EMAIL_FROM || '').trim();
+  if (!from) fail('Envoi email non configuré : ajoute EMAIL_FROM dans Render.');
+
+  const match = from.match(/^(.*?)\s*<([^<>]+)>$/);
+  const senderEmail = (match ? match[2] : from).trim();
+  const senderName = (match ? match[1] : 'Lunaria').replace(/^["']|["']$/g, '').trim() || 'Lunaria';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderEmail)) {
+    fail('EMAIL_FROM doit contenir une adresse email valide, par exemple Lunaria <noreply@ton-domaine.fr>.');
+  }
+
+  const available = {
+    resend: Boolean(process.env.RESEND_API_KEY),
+    mailjet: Boolean(process.env.MAILJET_API_KEY && process.env.MAILJET_SECRET_KEY),
+    brevo: Boolean(process.env.BREVO_API_KEY)
+  };
+  const configured = Object.keys(available).filter(provider => available[provider]);
+  if (!configured.length) {
+    fail('Aucun fournisseur email configuré. Ajoute une clé Resend, Mailjet ou Brevo dans Render.');
+  }
+
+  const preferred = String(process.env.EMAIL_PROVIDER || 'auto').toLowerCase();
+  const order = preferred === 'auto' || !available[preferred]
+    ? ['resend', 'mailjet', 'brevo']
+    : [preferred, ...['resend', 'mailjet', 'brevo'].filter(provider => provider !== preferred)];
+  const providers = order.filter(provider => available[provider]);
+  const failures = [];
+
+  for (const provider of providers) {
+    let response;
+    try {
+      let url, headers, payload;
+      if (provider === 'resend') {
+        url = 'https://api.resend.com/emails';
+        headers = {
+          Authorization: 'Bearer ' + process.env.RESEND_API_KEY,
+          'Content-Type': 'application/json'
+        };
+        payload = { from, to: [to], subject, text, html };
+      } else if (provider === 'mailjet') {
+        url = 'https://api.mailjet.com/v3.1/send';
+        headers = {
+          Authorization: 'Basic ' + Buffer.from(
+            process.env.MAILJET_API_KEY + ':' + process.env.MAILJET_SECRET_KEY
+          ).toString('base64'),
+          'Content-Type': 'application/json'
+        };
+        payload = {
+          Messages: [{
+            From: { Email: senderEmail, Name: senderName },
+            To: [{ Email: to }],
+            Subject: subject,
+            TextPart: text,
+            HTMLPart: html
+          }]
+        };
+      } else {
+        url = 'https://api.brevo.com/v3/smtp/email';
+        headers = {
+          'api-key': process.env.BREVO_API_KEY,
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        };
+        payload = {
+          sender: { email: senderEmail, name: senderName },
+          to: [{ email: to }],
+          subject,
+          textContent: text,
+          htmlContent: html
+        };
+      }
+
+      response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(12000)
+      });
+      if (response.ok) {
+        console.info('[Lunaria] Email de vérification accepté par', provider);
+        return { provider };
+      }
+
+      let detail = '';
+      try {
+        const result = await response.json();
+        detail = String(result.message || result.error || result.ErrorMessage || '');
+      } catch {}
+      failures.push(provider + ' HTTP ' + response.status);
+      console.error('[Lunaria] Échec fournisseur email:', provider, response.status, detail.slice(0, 180));
+    } catch (error) {
+      failures.push(provider + ' indisponible');
+      console.error('[Lunaria] Fournisseur email inaccessible:', provider, String(error && error.message || 'erreur').slice(0, 120));
+    }
+  }
+
+  fail('Aucun fournisseur email n’a accepté l’envoi (' + failures.join(', ') + '). Vérifie la clé API et l’expéditeur vérifié dans le service choisi.');
+}
+
+
 function samePassword(password, user) {
   if (typeof password !== 'string' || password.length > 200) {
     return false;
@@ -135,36 +235,23 @@ route('post', '/register/start', async req => {
   if(db.prepare('SELECT 1 FROM users WHERE email=? COLLATE NOCASE').get(email)) fail('Cette adresse email est déjà associée à un compte.');
   const previous=db.prepare('SELECT sent_at FROM email_verifications WHERE email=?').get(email);
   if(previous && Date.now()-previous.sent_at<60000) fail('Attends une minute avant de demander un nouveau code.');
-  if(!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) fail('Envoi email non configuré : ajoute RESEND_API_KEY et EMAIL_FROM dans Render.');
+  if(!process.env.EMAIL_FROM) fail('Envoi email non configuré : ajoute EMAIL_FROM dans Render.');
   const code=String(crypto.randomInt(0,1000000)).padStart(6,'0');
-  let sent;
-  try { sent=await fetch('https://api.resend.com/emails',{
-    method:'POST',
-    headers:{Authorization:'Bearer '+process.env.RESEND_API_KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({
-      from:process.env.EMAIL_FROM,
-      to:[email],
-      subject:'Ton code de vérification Lunaria',
-      text:'Bonjour '+name+',\n\nVous avez reçu un code de vérification pour créer votre compte Lunaria.\n\n'+code+'\n\nTon pseudo : '+name+' (@'+handle+')\nEst-ce bien toi ? Si tu n’es pas à l’origine de cette demande, ignore cet email.\n\nCe code expire dans 10 minutes. Ne le partage avec personne.',
-      html:`<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:32px 12px;background:#f4f0fa;font-family:Arial,Helvetica,sans-serif;color:#292333">
+  const emailText='Bonjour '+name+',\n\nVous avez reçu un code de vérification pour créer votre compte Lunaria.\n\n'+code+'\n\nTon pseudo : '+name+' (@'+handle+')\nEst-ce bien toi ? Si tu n’es pas à l’origine de cette demande, ignore cet email.\n\nCe code expire dans 10 minutes. Ne le partage avec personne.';
+  const emailHtml=`<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:32px 12px;background:#f4f0fa;font-family:Arial,Helvetica,sans-serif;color:#292333">
         <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #e8e0f0;border-radius:22px;overflow:hidden">
           <tr><td style="padding:24px 26px 8px"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td><div style="width:42px;height:42px;line-height:42px;text-align:center;border-radius:12px;background:#30243f;color:#fff;font-size:25px;font-weight:800;font-family:Arial,Helvetica,sans-serif">L</div></td><td style="padding-left:12px;font-size:19px;font-weight:700;color:#342943">Lunaria</td></tr></table></td></tr>
           <tr><td style="padding:22px 26px 8px"><h1 style="margin:0 0 12px;font-size:25px;line-height:1.25">Bonjour ${escapeEmail(name)} !</h1><p style="margin:0;font-size:15px;line-height:1.6;color:#62596c">Vous avez reçu un code de vérification pour créer votre compte Lunaria.</p></td></tr>
           <tr><td align="center" style="padding:28px 22px 24px"><div style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#80758d;margin-bottom:12px">Ton code de vérification</div><div style="display:inline-block;padding:17px 24px;border:1px solid #e4d8f0;border-radius:16px;background:#faf7fd;color:#39294c;font-size:38px;font-weight:700;letter-spacing:9px;font-family:Arial,Helvetica,sans-serif">${code}</div><p style="margin:14px 0 0;font-size:13px;color:#786e82">Tu peux sélectionner le code pour le copier.</p></td></tr>
           <tr><td style="padding:0 26px 24px"><div style="height:1px;background:#eee8f3"></div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:18px"><tr><td align="left"><div style="font-size:11px;color:#897f92;margin-bottom:4px">TON PROFIL</div><strong style="font-size:14px;color:#392f46">${escapeEmail(name)}</strong><div style="font-size:12px;color:#81768b">@${escapeEmail(handle)}</div></td><td align="right" style="font-size:13px;color:#6b5b7d;font-weight:600">Est-ce bien toi ?</td></tr></table></td></tr>
           <tr><td style="padding:16px 26px;background:#faf8fc;font-size:12px;line-height:1.6;color:#81768b">Ce code expire dans 10 minutes. Ne le partage avec personne. Si tu n’as pas demandé ce code, ignore cet email.</td></tr>
-        </table></body></html>`
-    }),
-    signal:AbortSignal.timeout(12000)
-  }); } catch { fail('Le service email ne répond pas. Réessaie dans quelques instants.'); }
-  if(!sent.ok) {
-    let detail='';
-    try { const result=await sent.json(); detail=String(result.message||result.error||''); } catch {}
-    console.error('Resend email error:',sent.status,detail.slice(0,300));
-    if(sent.status===401||sent.status===403) fail('La clé Resend est invalide ou ne possède pas le droit d’envoyer des emails. Vérifie RESEND_API_KEY dans Render.');
-    if(sent.status===422) fail('Resend refuse l’expéditeur ou le destinataire. Vérifie que EMAIL_FROM utilise un domaine vérifié dans Resend.');
-    fail('Resend a refusé l’envoi (HTTP '+sent.status+'). Vérifie le domaine expéditeur et les paramètres Resend.');
-  }
+        </table></body></html>`;
+  await sendEmailWithProviders({
+    to: email,
+    subject: 'Ton code de vérification Lunaria',
+    text: emailText,
+    html: emailHtml
+  });
   db.prepare('INSERT INTO email_verifications(email,code_hash,expires_at,sent_at,attempts) VALUES(?,?,?,?,0) ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash,expires_at=excluded.expires_at,sent_at=excluded.sent_at,attempts=0')
     .run(email,emailCodeHash(email,code),Date.now()+10*60*1000,Date.now());
   return {ok:true,email};
