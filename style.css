@@ -128,3 +128,13 @@ button.ok{background:linear-gradient(135deg,#83d9bd,#54b795);border-color:#9cebd
 input:focus,textarea:focus,select:focus{border-color:#9aaabd;box-shadow:0 0 0 3px rgba(125,145,170,.15)}
 :focus-visible{outline-color:#8295ad}
 @media(max-width:420px){body{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}}
+
+/* Navigation et formulaires plus lisibles sur mobile */
+nav{justify-content:flex-start;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;overscroll-behavior-x:contain}
+nav button{flex:0 0 auto;min-width:78px;white-space:nowrap;padding:11px 9px;line-height:1.35}
+nav button.active:after{left:18%;right:18%}
+label{line-height:1.5;margin:20px 0 0;overflow-wrap:anywhere}
+label input,label textarea,label select{margin-top:9px}
+section>p{line-height:1.75;margin:10px 0 17px}
+.upload-preview{max-height:220px}.avatar-preview{width:96px;height:96px;max-height:96px}.banner-preview{height:150px}
+@media(max-width:520px){nav{width:calc(100% - 20px);gap:4px;padding:7px}nav button{min-width:78px;font-size:11px;padding:11px 8px}section{padding:20px 17px}label{margin-top:18px}}
