@@ -96,7 +96,7 @@ async function start(userId, slot, encrypted) {
   };
   async function syncSlashCommands() {
     try {
-      const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json).filter(c=>c.prefix==='slash');}catch{return [];}});
+      const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json);}catch{return [];}});
       const installed=db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot).flatMap(row=>{try{return clean(JSON.parse(row.content)).commands;}catch{return [];}});
       const unique=new Map(); for(const command of [...custom,...installed]) if(command.name&&!unique.has(command.name)) unique.set(command.name,command);
       await client.application.commands.set([...unique.values()].slice(0,100).map(command=>({name:command.name,description:String(command.description||('Commande '+command.name)).slice(0,100).trim()||('Commande '+command.name),type:1})));
@@ -107,7 +107,7 @@ async function start(userId, slot, encrypted) {
   client.on('interactionCreate', async interaction => {
     if(!interaction.isChatInputCommand()) return;
     try {
-      const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json).filter(c=>c.prefix==='slash');}catch{return [];}});
+      const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json);}catch{return [];}});
       const installed=db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot).flatMap(row=>{try{return clean(JSON.parse(row.content)).commands;}catch{return [];}});
       const command=[...custom,...installed].find(item=>item.name===interaction.commandName);
       if(!command) return interaction.reply({content:'Cette commande n’est plus disponible.',ephemeral:true});
@@ -284,7 +284,7 @@ function seedDefaultScripts() {
 }
 
 function githubHeaders() {
-  const headers=githubHeaders();
+  const headers={Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'Lunaria-App'};
   if(process.env.GITHUB_TOKEN) headers.Authorization='Bearer '+process.env.GITHUB_TOKEN;
   return headers;
 }
