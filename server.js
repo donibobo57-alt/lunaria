@@ -750,6 +750,38 @@ route('delete','/github/:owner/:repo/file',async(req,user)=>{
 });
 
 
+route('get','/github/:owner/:repo/branches',async(req,user)=>{
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt');
+  const data=await githubRequest(user.id,'/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/branches?per_page=100');
+  return {branches:(Array.isArray(data)?data:[]).map(item=>({name:item.name,sha:item.commit?.sha||''}))};
+});
+route('get','/github/:owner/:repo/commits',async(req,user)=>{
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt'), branchName=githubPart(req.query.branch||'main','Branche');
+  const data=await githubRequest(user.id,'/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/commits?sha='+encodeURIComponent(branchName)+'&per_page=20');
+  return {commits:(Array.isArray(data)?data:[]).map(item=>({sha:item.sha,message:item.commit?.message||'',author:item.commit?.author?.name||item.author?.login||'Auteur inconnu',date:item.commit?.author?.date||'',url:item.html_url}))};
+});
+route('get','/github/:owner/:repo/pulls',async(req,user)=>{
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt');
+  const data=await githubRequest(user.id,'/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/pulls?state=open&per_page=50');
+  return {pulls:(Array.isArray(data)?data:[]).map(item=>({number:item.number,title:item.title,head:item.head?.ref||'',base:item.base?.ref||'',url:item.html_url}))};
+});
+route('post','/github/:owner/:repo/pulls',async(req,user)=>{
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt');
+  const title=String(req.body?.title||'').trim().slice(0,200), head=githubPart(req.body?.head,'Branche source'), base=githubPart(req.body?.base,'Branche cible'), body=String(req.body?.body||'').slice(0,5000);
+  if(!title||head===base) fail('Titre requis et branches source/cible différentes.');
+  const data=await githubRequest(user.id,'/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/pulls',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,head,base,body})});
+  return {number:data.number,title:data.title,url:data.html_url,state:data.state};
+});
+route('post','/github/:owner/:repo/branches',async(req,user)=>{
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt');
+  const name=String(req.body?.name||'').trim(), base=githubPart(req.body?.base||'main','Branche de base');
+  if(!/^[A-Za-z0-9._/-]{1,120}$/.test(name)||name.startsWith('/')||name.endsWith('/')||name.includes('..')||name.includes('//')) fail('Nom de branche invalide.');
+  const baseRef=await githubRequest(user.id,'/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/git/ref/heads/'+encodeURIComponent(base));
+  await githubRequest(user.id,'/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/git/refs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ref:'refs/heads/'+name,sha:baseRef.object.sha})});
+  return {name,sha:baseRef.object.sha};
+});
+
+
 // ROUTES DES BOTS
 const botsModule = require('./bots');
 botsModule(app, route);
