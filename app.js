@@ -339,7 +339,7 @@ async function disconnectGithub() {
   if(!confirm('Déconnecter GitHub de ton compte Lunaria ?'))return;
   await api('/github/connection',null,'DELETE'); githubRepoState=null; githubOpenFile=null; await githubPage(); say('GitHub déconnecté.');
 }
-async function openGithubRepo(path = '') {
+async function openGithubRepo(path = '', branchOverride = '') {
   const input=$('ghRepo');
   const raw=input ? input.value.trim() : (githubRepoState ? githubRepoState.fullName : '');
   const match=raw.match(/(?:github\.com\/)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i);
@@ -347,11 +347,12 @@ async function openGithubRepo(path = '') {
   const owner=match[1], name=match[2].replace(/\.git$/i,'');
   try {
     const meta=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name));
-    const listing=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/files?ref='+encodeURIComponent(meta.defaultBranch)+'&path='+encodeURIComponent(path));
-    githubRepoState={fullName:meta.name,owner,name,branch:meta.defaultBranch,path,private:meta.private};
+    const selectedBranch=branchOverride || (githubRepoState?.owner===owner&&githubRepoState?.name===name?githubRepoState.branch:meta.defaultBranch);
+    const [listing,branchData]=await Promise.all([api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/files?ref='+encodeURIComponent(selectedBranch)+'&path='+encodeURIComponent(path)),api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/branches')]);
+    githubRepoState={fullName:meta.name,owner,name,branch:selectedBranch,defaultBranch:meta.defaultBranch,path,private:meta.private};
     const crumbs=path ? path.split('/') : [];
-    const crumbButtons=crumbs.map((part,i)=>{const target=encodeURIComponent(crumbs.slice(0,i+1).join('/'));return `<button class="ghost" onclick="openGithubRepo(decodeURIComponent('${target}'))">${esc(part)}</button>`;}).join('');
-    $('githubBrowser').innerHTML=`<section><div class="github-project-head"><div><h3>${esc(meta.name)}</h3><p>${esc(meta.description)}<br>Branche : ${esc(meta.defaultBranch)} · ${meta.private?'Dépôt privé':'Dépôt public'} · ⭐ ${meta.stars}</p></div><a href="${esc(meta.htmlUrl)}" target="_blank" rel="noopener">GitHub ↗</a></div><div class="github-toolbar"><button class="ghost" onclick="openGithubRepo('')">Racine</button>${crumbButtons}<button onclick="createGithubFile()">+ Nouveau fichier</button></div><div class="github-workspace"><aside class="github-tree">${listing.items.map(item=>{const safe=encodeURIComponent(item.path).replace(/'/g,'%27');return '<button class="github-tree-item" onclick="'+(item.type==='dir'?"openGithubRepo(decodeURIComponent('"+safe+"'))":"readGithubFile(decodeURIComponent('"+safe+"'))")+'">'+(item.type==='dir'?'📁 ':'📄 ')+esc(item.name)+'</button>';}).join('')||'<p>Dossier vide.</p>'}</aside><div class="github-editor" id="githubFilePreview"><p>Sélectionne un fichier ou crée-en un.</p></div></div></section>`;
+    const crumbButtons=crumbs.map((part,i)=>{const target=encodeURIComponent(crumbs.slice(0,i+1).join('/'));return `<button class="ghost" onclick="openGithubRepo(decodeURIComponent('${target}'),'${encodeURIComponent(selectedBranch)}')">${esc(part)}</button>`;}).join('');
+    $('githubBrowser').innerHTML=`<section><div class="github-project-head"><div><h3>${esc(meta.name)}</h3><p>${esc(meta.description)}<br>Branche : <select id="githubBranchSelect" onchange="switchGithubBranch(this.value)">${branchData.branches.map(b=>'<option value="'+esc(b.name)+'" '+(b.name===selectedBranch?'selected':'')+'>'+esc(b.name)+'</option>').join('')}</select> · ${meta.private?'Dépôt privé':'Dépôt public'} · ⭐ ${meta.stars}</p></div><a href="${esc(meta.htmlUrl)}" target="_blank" rel="noopener">GitHub ↗</a></div><div class="github-toolbar"><button class="ghost" onclick="openGithubRepo('')">Racine</button>${crumbButtons}<button onclick="createGithubFile()">+ Nouveau fichier</button><button class="ghost" onclick="createGithubBranch()">Nouvelle branche</button><button class="ghost" onclick="openGithubHistory()">Commits</button><button class="ghost" onclick="openGithubPullRequests()">Pull requests</button></div><div class="github-workspace"><aside class="github-tree">${listing.items.map(item=>{const safe=encodeURIComponent(item.path).replace(/'/g,'%27');return '<button class="github-tree-item" onclick="'+(item.type==='dir'?"openGithubRepo(decodeURIComponent('"+safe+"'))":"readGithubFile(decodeURIComponent('"+safe+"'))")+'">'+(item.type==='dir'?'📁 ':'📄 ')+esc(item.name)+'</button>';}).join('')||'<p>Dossier vide.</p>'}</aside><div class="github-editor" id="githubFilePreview"><p>Sélectionne un fichier ou crée-en un.</p></div></div></section>`;
   } catch(error) { say(error.message); }
 }
 async function readGithubFile(path) {
@@ -413,6 +414,41 @@ async function deleteGithubFile() {
   if(!githubRepoState||!githubOpenFile?.sha||!confirm('Supprimer définitivement ce fichier du dépôt ? GitHub conservera son historique dans les commits.'))return;
   try { await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/file',{path:githubOpenFile.path,sha:githubOpenFile.sha,branch:githubRepoState.branch},'DELETE'); githubOpenFile=null; say('Fichier supprimé du dernier commit.'); await openGithubRepo(''); }
   catch(error) { say(error.message); }
+}
+
+
+async function switchGithubBranch(branchName) { if(githubRepoState) await openGithubRepo('',branchName); }
+async function createGithubBranch() {
+  if(!githubRepoState)return;
+  const name=prompt('Nom de la nouvelle branche :'); if(!name)return;
+  try { await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/branches',{name,base:githubRepoState.defaultBranch}); say('Branche créée : '+name); await openGithubRepo('',name); }
+  catch(error) { say(error.message); }
+}
+async function openGithubHistory() {
+  if(!githubRepoState)return;
+  try {
+    const data=await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/commits?branch='+encodeURIComponent(githubRepoState.branch));
+    const target=$('githubFilePreview'); if(!target)return;
+    target.innerHTML='<h3>Historique · '+esc(githubRepoState.branch)+'</h3>'+data.commits.map(c=>'<article class="github-history-item"><strong>'+esc(c.message.split('\n')[0])+'</strong><p>'+esc(c.author)+' · '+esc(c.date?new Date(c.date).toLocaleString():'')+'</p><code>'+esc(c.sha.slice(0,10))+'</code> <a href="'+esc(c.url)+'" target="_blank" rel="noopener">Voir le commit ↗</a></article>').join('')||'<p>Aucun commit.</p>';
+  } catch(error) { say(error.message); }
+}
+async function openGithubPullRequests() {
+  if(!githubRepoState)return;
+  try {
+    const data=await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/pulls');
+    const target=$('githubFilePreview'); if(!target)return;
+    target.innerHTML='<div class="github-project-head"><h3>Pull requests ouvertes</h3><button onclick="createGithubPullRequest()">+ Nouvelle pull request</button></div>'+data.pulls.map(p=>'<article class="github-history-item"><strong>#'+p.number+' · '+esc(p.title)+'</strong><p>'+esc(p.head)+' → '+esc(p.base)+'</p><a href="'+esc(p.url)+'" target="_blank" rel="noopener">Ouvrir ↗</a></article>').join('')||'<p>Aucune pull request ouverte.</p>';
+  } catch(error) { say(error.message); }
+}
+async function createGithubPullRequest() {
+  if(!githubRepoState)return;
+  if(githubRepoState.branch===githubRepoState.defaultBranch)return say('Crée ou sélectionne une branche différente de la branche principale avant de proposer une pull request.');
+  const title=prompt('Titre de la pull request :'); if(!title)return;
+  const body=prompt('Description (facultatif) :')||'';
+  try {
+    const result=await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/pulls',{title,body,head:githubRepoState.branch,base:githubRepoState.defaultBranch});
+    say('Pull request #'+result.number+' créée.'); window.open(result.url,'_blank','noopener');
+  } catch(error) { say(error.message); }
 }
 
 function field(id, label, value, type = 'text') {
