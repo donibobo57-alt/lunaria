@@ -62,8 +62,8 @@ function route(method, routePath, handler, open = false) {
       if (!open && !user) {
         return res.status(401).json({ error: 'Connecte-toi' });
       }
-      if (['post', 'put', 'patch', 'delete'].includes(method) && databaseHealth.status === 'degraded' && !open) {
-        return res.status(503).json({ error: 'Base de données en état dégradé : les modifications sont temporairement bloquées pour protéger les données.' });
+      if (databaseHealth.status === 'degraded') {
+        return res.status(503).json({ error: 'Base de données en cours de récupération : accès temporairement suspendu pour protéger les données.' });
       }
       if (!open && user && readSetting('app_locked','false')==='true' && user.role!=='owner' && routePath!=='/logout') {
         return res.status(423).json({ error: 'Lunaria est en mode maintenance. Seul l’Owner peut accéder à l’application pour le moment.' });
@@ -76,6 +76,7 @@ function route(method, routePath, handler, open = false) {
       if (['post', 'put', 'patch', 'delete'].includes(method) &&
           !['/login', '/logout'].includes(routePath) &&
           !routePath.startsWith('/owner/backups')) {
+        writeSetting('last_mutation_at', String(Date.now()));
         const backup = await createFullBackup('api-mutation-' + method + '-' + routePath);
         if (!backup.remote) {
           lastAutomaticBackup = 0;
@@ -513,7 +514,7 @@ async function listDbbyteBackups() {
     cursor=payload.nextCursor||null;
     if(!cursor) break;
   }
-  if(all.length) lastDbbyteBackupAt=Math.max(lastDbbyteBackupAt,...all.map(item=>Date.parse(item.createdAt)||0));
+  if(all.length) lastDbbyteBackupAt=all.reduce((latest,item)=>Math.max(latest,Date.parse(item.createdAt)||0),lastDbbyteBackupAt);
   return all;
 }
 async function listRemoteBackups(strict=false) {
@@ -611,6 +612,7 @@ async function createFullBackup(reason='manual') {
   try {
     fs.mkdirSync(BACKUP_DIR,{recursive:true});
     if(!SUPABASE_KEY) throw new Error('Clé de chiffrement absente : aucune sauvegarde contenant des tokens ne sera écrite en clair.');
+    writeSetting('expected_user_fingerprint', fingerprintUserRows(db.prepare('SELECT * FROM users').all()));
     const tables={}, tableNames=getBackupTables();
     db.transaction(()=>{for(const table of tableNames) tables[table]=db.prepare('SELECT * FROM "'+table+'"').all();})();
     const snapshot={format:'lunaria-full-v2',createdAt:new Date().toISOString(),reason,tableNames,tableCounts:Object.fromEntries(tableNames.map(table=>[table,tables[table].length])),tables};
@@ -671,12 +673,22 @@ async function listAllBackups() {
   for(const item of [...local,...remote]) merged.set(item.name,item);
   return [...merged.values()].sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
 }
+function fingerprintUserRows(rows) {
+  const ordered=[...(Array.isArray(rows)?rows:[])].sort((a,b)=>Number(a.id)-Number(b.id));
+  return crypto.createHash('sha256').update(JSON.stringify(ordered)).digest('hex');
+}
+function snapshotSetting(snapshot,key) {
+  const row=Array.isArray(snapshot?.tables?.settings)?snapshot.tables.settings.find(item=>item.key===key):null;
+  return row ? String(row.value??'') : '';
+}
 async function bootstrapRemoteBackup() {
   let restored=false;
   const recoveryNeeded=databaseHealth.status==='degraded';
   if(dbWasNew || recoveryNeeded) {
     if(!SUPABASE_KEY) throw new Error('Restauration impossible : clé de chiffrement des sauvegardes absente.');
     const remoteBackups=await listRemoteBackups(true);
+    const expectedFingerprint=readSetting('expected_user_fingerprint','');
+    const lastMutationAt=Number(readSetting('last_mutation_at','0'))||0;
     if(remoteBackups.length) {
       let selected=null, latestValid=null;
       // Une sauvegarde de démarrage vide ne doit jamais masquer une sauvegarde
@@ -688,6 +700,11 @@ async function bootstrapRemoteBackup() {
           if(!candidate || !candidate.tables || !Array.isArray(candidate.tables.users)) {
             throw new Error('Inventaire des comptes absent');
           }
+          const candidateCreatedAt=Date.parse(candidate.createdAt)||0;
+          const candidateFingerprint=snapshotSetting(candidate,'expected_user_fingerprint');
+          if(lastMutationAt && candidateCreatedAt<lastMutationAt) throw new Error('Sauvegarde antérieure à la dernière modification locale.');
+          if(candidateFingerprint && candidateFingerprint!==fingerprintUserRows(candidate.tables.users)) throw new Error('Empreinte des comptes de la sauvegarde invalide.');
+          if(expectedFingerprint && candidateFingerprint && candidateFingerprint!==expectedFingerprint) throw new Error('Sauvegarde ne correspondant pas au dernier état local connu.');
           if(!latestValid) latestValid={item,snapshot:candidate};
           if(candidate.tables.users.length>0) {
             selected={item,snapshot:candidate};
@@ -717,6 +734,42 @@ async function bootstrapRemoteBackup() {
   lastAutomaticBackup=Date.now();
   return restored;
 }
+let recoveryRunning=false;
+async function recoverDatabaseFromRemoteBackup() {
+  if(recoveryRunning || databaseHealth.status!=='degraded') return false;
+  recoveryRunning=true;
+  try {
+    const expectedFingerprint=readSetting('expected_user_fingerprint','');
+    const lastMutationAt=Number(readSetting('last_mutation_at','0'))||0;
+    const backups=await listRemoteBackups(true);
+    for(const item of backups) {
+      try {
+        const candidate=await downloadRemoteBackup(item.name);
+        if(!candidate || !Array.isArray(candidate.tables?.users)) continue;
+        const createdAt=Date.parse(candidate.createdAt)||0;
+        const candidateFingerprint=snapshotSetting(candidate,'expected_user_fingerprint');
+        if(lastMutationAt && createdAt<lastMutationAt) continue;
+        if(!candidate.tables.users.length) continue;
+        if(candidateFingerprint && candidateFingerprint!==fingerprintUserRows(candidate.tables.users)) continue;
+        if(expectedFingerprint && candidateFingerprint && candidateFingerprint!==expectedFingerprint) continue;
+        restoreSnapshot(candidate);
+        const verified=checkDatabaseIntegrity();
+        if(verified.status==='ok') {
+          lastAutomaticBackup=Date.now();
+          console.log('[Lunaria] Récupération automatique réussie depuis '+item.name+'.');
+          return true;
+        }
+      } catch(error) {
+        console.error('[Lunaria] Sauvegarde de récupération ignorée :',item.name,String(error.message).slice(0,180));
+      }
+    }
+    console.error('[Lunaria] Récupération automatique impossible : aucune sauvegarde récente et cohérente.');
+    return false;
+  } catch(error) {
+    console.error('[Lunaria] Récupération distante indisponible :',String(error.message).slice(0,180));
+    return false;
+  } finally { recoveryRunning=false; }
+}
 route('get','/branding',(req,user)=>({name:readSetting('app_name','Lunaria'),background:readSetting('app_background',''),icon:'/branding/icon'}));
 route('get','/owner/system-controls',(req,user)=>{ownerOnly(user);return {lockApp:readSetting('app_locked','false')==='true',lockBots:readSetting('bots_locked','false')==='true',lockTokens:readSetting('tokens_locked','false')==='true'};});
 route('put','/owner/system-controls',(req,user)=>{ownerOnly(user);const b=req.body||{};writeSetting('app_locked',b.lockApp?'true':'false');writeSetting('bots_locked',b.lockBots?'true':'false');writeSetting('tokens_locked',b.lockTokens?'true':'false');if(b.lockBots){for(const slot of db.prepare('SELECT user_id,slot FROM bot_slots').all())botsModule.stop(slot.user_id,slot.slot);}return {ok:true};});
@@ -738,7 +791,10 @@ function checkDatabaseIntegrity() {
     const errors=[];
     for(const row of quick) for(const value of Object.values(row)) if(value!=='ok') errors.push(String(value));
     if(foreignKeys.length) errors.push('Relations de clés étrangères invalides : '+foreignKeys.length);
-    const userCount=Number(db.prepare('SELECT COUNT(*) AS count FROM users').get().count)||0;
+    const userRows=db.prepare('SELECT * FROM users ORDER BY id').all();
+    const userCount=userRows.length;
+    const expectedFingerprint=readSetting('expected_user_fingerprint','');
+    if(expectedFingerprint && expectedFingerprint!==fingerprintUserRows(userRows)) errors.push('Empreinte des comptes incohérente');
     databaseHealth={status:errors.length?'degraded':'ok',checkedAt:new Date().toISOString(),errors:errors.slice(0,5),userCount};
     if(errors.length) console.error('[Lunaria] Contrôle SQLite : base dégradée. Modifications bloquées.');
   } catch(error) {
@@ -748,7 +804,10 @@ function checkDatabaseIntegrity() {
   return databaseHealth;
 }
 checkDatabaseIntegrity();
-setInterval(()=>checkDatabaseIntegrity(),60000).unref?.();
+setInterval(async ()=>{
+  checkDatabaseIntegrity();
+  if(databaseHealth.status==='degraded') await recoverDatabaseFromRemoteBackup();
+},60000).unref?.();
 let lastAutomaticBackup=(()=>{const latest=listBackups()[0];return latest?Date.parse(latest.createdAt):0;})();
 setInterval(async ()=>{try{const interval=(Number(readSetting('backup_interval_hours','0.0833333333'))||0.0833333333)*3600000;if(Date.now()-lastAutomaticBackup>=interval){const r=await createFullBackup('automatic');if(r.ok && r.remote)lastAutomaticBackup=Date.now();else lastAutomaticBackup=0;}}catch(e){lastAutomaticBackup=0;console.error('[Lunaria] Sauvegarde auto échouée:',e.message);}},60000).unref?.();
 // MODIFIER LE CRÉDIT
