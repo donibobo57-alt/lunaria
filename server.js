@@ -572,6 +572,7 @@ async function downloadRemoteBackup(name,preferredProvider=null) {
 let backupRunning = false;
 function ownerOnly(user) { if (!user || user.role !== 'owner') fail('Réservé à l’Owner'); }
 function readSetting(key, fallback) { const row=db.prepare('SELECT value FROM settings WHERE key=?').get(key); return row ? row.value : fallback; }
+function safeReadSetting(key, fallback) { try { return readSetting(key,fallback); } catch { return fallback; } }
 function writeSetting(key,value) { db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,value); }
 function listBackups() {
   fs.mkdirSync(BACKUP_DIR,{recursive:true});
@@ -687,8 +688,8 @@ async function bootstrapRemoteBackup() {
   if(dbWasNew || recoveryNeeded) {
     if(!SUPABASE_KEY) throw new Error('Restauration impossible : clé de chiffrement des sauvegardes absente.');
     const remoteBackups=await listRemoteBackups(true);
-    const expectedFingerprint=readSetting('expected_user_fingerprint','');
-    const lastMutationAt=Number(readSetting('last_mutation_at','0'))||0;
+    const expectedFingerprint=safeReadSetting('expected_user_fingerprint','');
+    const lastMutationAt=Number(safeReadSetting('last_mutation_at','0'))||0;
     if(remoteBackups.length) {
       let selected=null, latestValid=null;
       // Une sauvegarde de démarrage vide ne doit jamais masquer une sauvegarde
@@ -739,8 +740,8 @@ async function recoverDatabaseFromRemoteBackup() {
   if(recoveryRunning || databaseHealth.status!=='degraded') return false;
   recoveryRunning=true;
   try {
-    const expectedFingerprint=readSetting('expected_user_fingerprint','');
-    const lastMutationAt=Number(readSetting('last_mutation_at','0'))||0;
+    const expectedFingerprint=safeReadSetting('expected_user_fingerprint','');
+    const lastMutationAt=Number(safeReadSetting('last_mutation_at','0'))||0;
     const backups=await listRemoteBackups(true);
     for(const item of backups) {
       try {
@@ -793,7 +794,7 @@ function checkDatabaseIntegrity() {
     if(foreignKeys.length) errors.push('Relations de clés étrangères invalides : '+foreignKeys.length);
     const userRows=db.prepare('SELECT * FROM users ORDER BY id').all();
     const userCount=userRows.length;
-    const expectedFingerprint=readSetting('expected_user_fingerprint','');
+    const expectedFingerprint=safeReadSetting('expected_user_fingerprint','');
     if(expectedFingerprint && expectedFingerprint!==fingerprintUserRows(userRows)) errors.push('Empreinte des comptes incohérente');
     databaseHealth={status:errors.length?'degraded':'ok',checkedAt:new Date().toISOString(),errors:errors.slice(0,5),userCount};
     if(errors.length) console.error('[Lunaria] Contrôle SQLite : base dégradée. Modifications bloquées.');
