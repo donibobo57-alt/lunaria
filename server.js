@@ -756,6 +756,7 @@ async function recoverDatabaseFromRemoteBackup() {
         restoreSnapshot(candidate);
         const verified=checkDatabaseIntegrity();
         if(verified.status==='ok') {
+          botsModule.reconnectStoredBots();
           lastAutomaticBackup=Date.now();
           console.log('[Lunaria] Récupération automatique réussie depuis '+item.name+'.');
           return true;
