@@ -587,6 +587,24 @@ async function creatorProfile(id) {
 }
 async function rateCreator(id,rating) { await api('/creators/'+id+'/rating',{rating}); say('Note du profil enregistrée.'); await creatorProfile(id); }
 async function rateScript(id,rating,creatorId) { await api('/scripts/'+id+'/rating',{rating}); say('Note du script enregistrée.'); await creatorProfile(creatorId); }
+const scriptEditorTutorial = `<section class="custom-script-guide">
+  <h3>Guide détaillé — de ton fichier à sa publication</h3>
+  <ol>
+    <li><strong>Préparer le fichier :</strong> écris un nom de fichier explicite, puis donne un titre et une description qui expliquent ce que fait le script. Garde une copie locale de ton travail.</li>
+    <li><strong>Importer ou écrire :</strong> tu peux importer un fichier <code>.js</code> ou <code>.json</code>, ou coller le manifeste dans l’éditeur. Le format accepté est un objet JSON, éventuellement précédé de <code>module.exports =</code>.</li>
+    <li><strong>Déclarer une commande :</strong> chaque entrée de <code>commands</code> doit avoir un <code>name</code> et un <code>reply</code>. Ajoute <code>description</code> pour expliquer son usage et <code>prefix</code> avec <code>slash</code>, <code>!</code> ou <code>?</code>. Exemple : <code>{"name":"ping","prefix":"slash","reply":"Pong !"}</code>.</li>
+    <li><strong>Vérifier :</strong> contrôle le format, les noms, les doublons et la taille. Une validation réussie confirme que le manifeste est lisible, pas qu’une commande réalise une action de modération.</li>
+    <li><strong>Enregistrer en privé :</strong> choisis « Pour soi-même · privé » puis crée le script. Il reste dans ton espace et n’est pas proposé à la communauté.</li>
+    <li><strong>Publier :</strong> choisis « Pour la communauté », remplis le titre, la description et la catégorie. Si une validation est nécessaire, le script restera en attente jusqu’à approbation.</li>
+    <li><strong>Mettre à jour :</strong> ouvre ton script avec « Modifier », change le contenu, vérifie-le puis enregistre. Cela met à jour le script existant au lieu de créer une copie inutile.</li>
+    <li><strong>Installer :</strong> depuis la bibliothèque, sélectionne un script approuvé et associe-le à l’emplacement de bot voulu. Le bot doit être connecté et disposer des permissions Discord nécessaires.</li>
+    <li><strong>Importer depuis GitHub :</strong> utilise l’import dédié en indiquant le propriétaire, le dépôt et la branche. Examine les fichiers importés avant de les enregistrer. N’ajoute jamais de jeton Discord, mot de passe ou clé API dans un dépôt public.</li>
+    <li><strong>Déboguer :</strong> si une commande n’apparaît pas, vérifie son préfixe, son nom, la limite de 100 commandes slash par application, les doublons, puis redémarre le bot après avoir enregistré.</li>
+  </ol>
+  <p><strong>Limite de sécurité :</strong> Lunaria n’exécute pas de JavaScript arbitraire dans le processus partagé. Les fichiers sont des manifestes déclaratifs. Une commande personnalisée qui ne contient qu’une réponse envoie du texte ; elle ne bannit pas, ne supprime pas de messages et ne change pas les rôles. Les vraies actions doivent être fournies par des gestionnaires intégrés et protégées par les permissions Discord.</p>
+  <p><strong>Audio vocal :</strong> <code>/voice join</code> rejoint ton salon, <code>/voice play</code> lit une pièce jointe ou un lien HTTPS direct vers un fichier audio (20 Mo maximum), puis <code>/voice pause</code>, <code>/voice resume</code>, <code>/voice stop</code> et <code>/voice leave</code> gèrent la lecture. Le bot a besoin des permissions Voir le salon, Se connecter et Parler. Les liens de pages web ou de vidéos ne sont pas des liens audio directs.</p>
+</section>`; 
+
 async function shop(type) {
   const list=(await api('/scripts')).filter(s=>s.type===type), staff=me.role!=='member';
   const example=type==='protect'?{category:'Sécurité',icon:'🛡️',antiLink:true,antiSpam:true,badWords:[],commands:[]}:{category:'Communauté',icon:'✨',commands:[{name:'salut',description:'Répond au message de bienvenue',question:'Comment souhaites-tu être accueilli ?',reply:'Coucou ! Bienvenue dans la communauté.'}],antiLink:false,antiSpam:false,badWords:[]};
@@ -606,7 +624,7 @@ async function shop(type) {
     <label>Publication<select id="visibility" onchange="updateScriptCharacterCount()"><option value="private">Pour soi-même · privé</option><option value="community">Pour la communauté</option></select></label>
     <p id="scriptCharacterCount" class="script-character-count" aria-live="polite">0 / 10 000 caractères</p>
     <button id="scriptSaveButton" onclick="publish('${type}')">Créer le script</button><button class="ghost" onclick="resetScriptEditor('${type}')">Nouveau</button>
-  ${guide}
+  ${scriptEditorTutorial}
   </section>`;
   updateScriptCharacterCount();
 }
