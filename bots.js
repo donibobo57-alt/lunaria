@@ -4,8 +4,9 @@ const vm = require('vm');
 const { Client, GatewayIntentBits: I } = require('discord.js');
 const { Readable } = require('node:stream');
 const net = require('node:net');
+const dns = require('node:dns').promises;
 const {
-  AudioPlayerStatus, VoiceConnectionStatus, NoSubscriberBehavior,
+  VoiceConnectionStatus, NoSubscriberBehavior,
   createAudioPlayer, createAudioResource, joinVoiceChannel, entersState
 } = require('@discordjs/voice');
 const ffmpegPath = require('ffmpeg-static');
@@ -166,6 +167,21 @@ async function start(userId, slot, encrypted) {
       if(parsed.protocol!=='https:' || parsed.username || parsed.password || parsed.port || parsed.hostname==='localhost' || parsed.hostname.endsWith('.local') || net.isIP(parsed.hostname)) {
         return interaction.reply({content:'Seuls les liens HTTPS publics sans identifiant intégré sont acceptés.',ephemeral:true});
       }
+      const resolved=await dns.lookup(parsed.hostname,{all:true,verbatim:true});
+      const isPrivateAddress=address=>{
+        if(net.isIP(address)===4) {
+          const o=address.split('.').map(Number);
+          return o[0]===0 || o[0]===10 || o[0]===127 || (o[0]===169&&o[1]===254) ||
+            (o[0]===172&&o[1]>=16&&o[1]<=31) || (o[0]===192&&o[1]===168) ||
+            (o[0]===100&&o[1]>=64&&o[1]<=127) || o[0]>=224;
+        }
+        const ip=address.toLowerCase();
+        if(ip.startsWith('::ffff:')) return isPrivateAddress(ip.slice(7));
+        return ip==='::' || ip==='::1' || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe8') || ip.startsWith('fe9') || ip.startsWith('fea') || ip.startsWith('feb');
+      };
+      if(!resolved.length || resolved.some(entry=>isPrivateAddress(entry.address))) {
+        return interaction.reply({content:'Cette adresse ne peut pas être utilisée comme source audio publique.',ephemeral:true});
+      }
       await interaction.deferReply();
       const response=await fetch(parsed.href,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{'User-Agent':'Lunaria-Discord-Audio/1.0'}});
       if(!response.ok) throw new Error('La source audio répond avec le statut HTTP '+response.status+'.');
@@ -213,7 +229,8 @@ async function start(userId, slot, encrypted) {
       await interaction.reply({content:String(command.reply||'Commande exécutée.'),allowedMentions:{parse:[]}});
     } catch(error) {
       console.error('[Lunaria] Erreur commande slash '+interaction.commandName+':',error.stack||error.message);
-      if(!interaction.replied&&!interaction.deferred) await interaction.reply({content:'Une erreur est survenue pendant cette commande.',ephemeral:true}).catch(()=>{});
+      if(interaction.deferred) await interaction.editReply('Impossible de terminer la commande : '+String(error.message||'erreur inconnue').slice(0,250)).catch(()=>{});
+      else if(!interaction.replied) await interaction.reply({content:'Une erreur est survenue pendant cette commande.',ephemeral:true}).catch(()=>{});
     }
   });
   client.on('shardReady', markConnected);
