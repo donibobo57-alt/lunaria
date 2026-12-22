@@ -244,3 +244,18 @@ nav button:focus-visible{outline-offset:-2px}
 .owner-control-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 18px}.owner-control-tabs button{border-radius:14px;background:#eeeaf5;color:#383347;padding:12px 8px;font-weight:700}@media(max-width:520px){.owner-control-tabs{grid-template-columns:1fr;}}
 
 .auth-session-note{margin:12px 0;padding:12px 14px;border:1px solid rgba(135,104,161,.2);border-radius:14px;background:rgba(238,229,246,.72);color:#59476b;font-size:13px;line-height:1.5}
+
+/* Espace de développement GitHub */
+.github-connected{padding:10px 13px;border-radius:12px;background:rgba(95,174,132,.12)}
+.github-project-head,.github-editor-head,.github-editor-actions,.github-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.github-workspace{display:grid;grid-template-columns:minmax(150px, .34fr) minmax(0,1fr);gap:12px;margin-top:12px;align-items:start}
+.github-tree,.github-editor{min-width:0;border:1px solid var(--line);border-radius:15px;background:rgba(20,18,28,.76);color:#eee;padding:12px;overflow:auto}
+.github-tree-item{display:block;width:100%;text-align:left;background:transparent;color:inherit;border:0;box-shadow:none;padding:7px 9px;margin:2px 0;font-weight:600;white-space:normal;overflow-wrap:anywhere}
+.github-tree-item:hover{background:rgba(255,255,255,.1);transform:none}
+.github-code-editor{display:block;width:100%;min-height:360px;resize:vertical;border:0;outline:0;background:#17151e;color:#f0eafa;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:2;white-space:pre;overflow:auto;padding:12px;border-radius:10px}
+.github-editor-head{padding-bottom:10px;color:#eee;font:600 13px ui-monospace,monospace}
+.github-editor-head span{opacity:.65;font-size:11px}
+.github-editor-actions{justify-content:flex-start;padding-top:10px}
+.github-toolbar{justify-content:flex-start;padding:12px 0}
+.github-editor .hint,.github-connected+.hint{font-size:12px;opacity:.8}
+@media(max-width:620px){.github-workspace{grid-template-columns:1fr}.github-tree{max-height:180px}.github-code-editor{min-height:280px}}
