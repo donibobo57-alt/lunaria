@@ -92,6 +92,7 @@ async function beginRegistration() {
     registrationDraft=null;
     remember(data.session);
     await show('Profil');
+    if(data.backupWarning) say(data.backupWarning);
   } catch(error) { say(error.message || 'Impossible de créer le compte.'); }
 }
 function readProfileImage(inputId, maxWidth, maxHeight) {
