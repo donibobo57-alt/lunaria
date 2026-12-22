@@ -52,18 +52,22 @@ function parseLunariaJavaScript(source,user) {
   if(size>limit) throw new Error('Script trop volumineux : '+size+' caractères. Limite : '+limit+'.');
   try { new vm.Script(source,{filename:'lunaria-user-script.js'}); }
   catch(error) { throw new Error('Erreur JavaScript : '+String(error.message).slice(0,180)); }
-  const body=source.replace(/^\s*module\.exports\s*=\s*/,'').trim().replace(/;\s*$/,'');
+  const body=source.replace(/^\s*(?:module\.)?exports\s*=\s*/,'').trim().replace(/;\s*$/,'');
   let config;
-  try { config=JSON.parse(body); } catch { throw new Error('Format attendu : module.exports = {"commands":[{"name":"ping","reply":"Pong !"}]};'); }
+  try { config=JSON.parse(body); }
+  catch { throw new Error('Format non reconnu. Utilise un fichier JSON ou un fichier .js déclaratif : module.exports = {"commands":[{"name":"ping","prefix":"slash","reply":"Pong !"}]};. Le JavaScript arbitraire n’est pas exécuté sur les bots partagés.'); }
   if(!config || Array.isArray(config) || Object.keys(config).some(k=>k!=='commands') || !Array.isArray(config.commands) || config.commands.length>100) throw new Error('Le script doit contenir uniquement un tableau commands (100 commandes maximum).');
   const seen=new Set();
   const commands=config.commands.map((item,index)=>{
-    const name=String(item?.name||'').toLowerCase(), reply=String(item?.reply||'');
-    if(!/^[a-z0-9_-]{1,30}$/.test(name)) throw new Error('Commande '+(index+1)+' : nom invalide.');
+    const rawName=String(item?.name||'').trim().toLowerCase();
+    const inferredSlash=rawName.startsWith('/');
+    const name=rawName.replace(/^\/+/, '');
+    const reply=String(item?.reply||'');
+    if(!/^[a-z0-9_-]{1,30}$/.test(name)) throw new Error('Commande '+(index+1)+' : nom invalide. Discord accepte uniquement les lettres minuscules, chiffres, tirets et tirets bas dans un nom slash (pas de @).');
     if(seen.has(name)) throw new Error('Commande en double : /'+name);
     if(!reply.trim() || reply.length>1500) throw new Error('Commande /'+name+' : réponse obligatoire, 1 500 caractères maximum.');
-    const prefix=String(item?.prefix||'!'); if(!['!','?','none','slash'].includes(prefix)) throw new Error('Commande /'+name+' : préfixe invalide (!, ?, none ou slash).');
-    seen.add(name); return {name,reply,prefix,description:String(item?.description||'').slice(0,240)};
+    const prefix=String(item?.prefix||(inferredSlash?'slash':'!')); if(!['!','?','none','slash'].includes(prefix)) throw new Error('Commande /'+name+' : préfixe invalide (!, ?, none ou slash).');
+    seen.add(name); return {name,reply,prefix,description:String(item?.description||('Commande '+name)).slice(0,240)};
   });
   return {commands,size,limit};
 }
