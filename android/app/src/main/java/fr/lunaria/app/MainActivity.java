@@ -56,8 +56,10 @@ public class MainActivity extends Activity {
         });
         webView.setWebViewClient(new WebViewClient() {
             private boolean handleNavigation(Uri uri) {
+                int port = uri.getPort();
                 if ("https".equalsIgnoreCase(uri.getScheme()) &&
-                    "lunaria-xbs9.onrender.com".equalsIgnoreCase(uri.getHost())) {
+                    "lunaria-xbs9.onrender.com".equalsIgnoreCase(uri.getHost()) &&
+                    (port == -1 || port == 443)) {
                     return false;
                 }
                 try {
