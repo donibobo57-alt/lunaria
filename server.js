@@ -774,7 +774,7 @@ route('get','/github/:owner/:repo/pulls',async(req,user)=>{
 });
 route('post','/github/:owner/:repo/pulls',async(req,user)=>{
   const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt');
-  const title=String(req.body?.title||'').trim().slice(0,200), head=githubPart(req.body?.head,'Branche source'), base=githubPart(req.body?.base,'Branche cible'), body=String(req.body?.body||'').slice(0,5000);
+  const title=String(req.body?.title||'').trim().slice(0,200), head=githubBranch(req.body?.head,'Branche source'), base=githubBranch(req.body?.base,'Branche cible'), body=String(req.body?.body||'').slice(0,5000);
   if(!title||head===base) fail('Titre requis et branches source/cible différentes.');
   const data=await githubRequest(user.id,'/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/pulls',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,head,base,body})});
   return {number:data.number,title:data.title,url:data.html_url,state:data.state};
