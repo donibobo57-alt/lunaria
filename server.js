@@ -18,6 +18,21 @@ const SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
 const sessionHash = token => crypto.createHash('sha256').update(token).digest('hex');
 const attempts = new Map();
 const registrationAttempts = new Map();
+const RATE_LIMIT_MAP_MAX = 5000;
+function recentAttempts(store, key, windowMs, now = Date.now()) {
+  const recent = (store.get(key) || []).filter(time => Number.isFinite(time) && now - time < windowMs);
+  if (recent.length) store.set(key, recent);
+  else store.delete(key);
+  if (store.size > RATE_LIMIT_MAP_MAX) {
+    for (const [candidate, times] of store) {
+      const latest = times[times.length - 1] || 0;
+      if (!times.length || now - latest >= windowMs) store.delete(candidate);
+      if (store.size <= RATE_LIMIT_MAP_MAX * 0.8) break;
+    }
+    while (store.size > RATE_LIMIT_MAP_MAX) store.delete(store.keys().next().value);
+  }
+  return recent;
+}
 
 function fail(message) {
   throw new Error(message);
@@ -61,6 +76,17 @@ function openSession(id) {
     .run(sessionHash(token), id, now, now + SESSION_TTL);
   return { session: token };
 }
+
+function cleanupExpiredSessions() {
+  try {
+    const result = db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+    if (result.changes) console.log('[Lunaria] Sessions expirées nettoyées : ' + result.changes);
+  } catch (error) {
+    console.error('[Lunaria] Nettoyage des sessions impossible :', error.message);
+  }
+}
+cleanupExpiredSessions();
+setInterval(cleanupExpiredSessions, 60 * 60 * 1000).unref?.();
 
 function checkName(name) {
   if (
@@ -116,7 +142,7 @@ function samePassword(password, user) {
 route('post', '/register', req => {
   if(readSetting('app_locked','false')==='true') fail('Lunaria est en mode maintenance : les inscriptions sont suspendues.');
   const now = Date.now(), ip = req.ip || 'unknown';
-  const recent = (registrationAttempts.get(ip) || []).filter(time => now - time < 60 * 60 * 1000);
+  const recent = recentAttempts(registrationAttempts, ip, 60 * 60 * 1000, now);
   if (recent.length >= 8) fail('Trop de demandes depuis cette connexion. Réessaie plus tard.');
   registrationAttempts.set(ip, [...recent, now]);
 
@@ -154,8 +180,7 @@ route('post', '/login', req => {
   const key = req.ip + ':' + name.toLowerCase();
   const now = Date.now();
 
-  const recent = (attempts.get(key) || [])
-    .filter(t => now - t < 10 * 60 * 1000);
+  const recent = recentAttempts(attempts, key, 10 * 60 * 1000, now);
 
   if (recent.length >= 8) {
     fail('Trop d’essais, attends 10 minutes');
