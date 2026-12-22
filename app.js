@@ -330,7 +330,7 @@ function renderGithubConnection(state) {
   const target=$('githubConnection'); if(!target)return;
   target.innerHTML=state.connected
     ? '<p class="github-connected">✓ GitHub connecté : <strong>'+esc(state.login)+'</strong></p><button class="ghost" onclick="disconnectGithub()">Déconnecter GitHub</button>'
-    : '<label>Jeton GitHub personnel<input id="githubToken" type="password" autocomplete="off" placeholder="ghp_… ou github_pat_…"></label><p class="hint">Crée un jeton à accès limité sur GitHub avec la permissions « Contents : Read and write » et « Pull requests : Read and write » pour les dépôts que tu veux gérer. Le jeton est chiffré côté serveur et n’est jamais réaffiché.</p><button onclick="connectGithub()">Connecter GitHub</button>';
+    : '<label>Jeton GitHub personnel<input id="githubToken" type="password" autocomplete="off" placeholder="ghp_… ou github_pat_…"></label><p class="hint">Crée un jeton à accès limité sur GitHub avec les permissions « Contents : Read and write » et « Pull requests : Read and write » pour les dépôts que tu veux gérer. Le jeton est chiffré côté serveur et n’est jamais réaffiché.</p><button onclick="connectGithub()">Connecter GitHub</button>';
 }
 async function connectGithub() {
   const token=$('githubToken')?.value.trim(); if(!token)return say('Colle ton jeton GitHub.');
@@ -371,17 +371,20 @@ async function readGithubFile(path) {
   } catch(error) { say(error.message); }
 }
 function mountGithubEditor(value,filePath) {
-  if(githubMonacoEditor){githubMonacoEditor.dispose();githubMonacoEditor=null;}
+  disposeGithubEditor();
   const fallback=$('githubEditorCode'); if(fallback) fallback.value=value;
   if(typeof require!=='function'||!$('githubEditorMount'))return;
   const ext=(String(filePath).split('.').pop()||'').toLowerCase();
   const languageByExtension={js:'javascript',mjs:'javascript',cjs:'javascript',jsx:'javascript',ts:'typescript',tsx:'typescript',py:'python',java:'java',c:'c',h:'cpp',cpp:'cpp',cc:'cpp',cs:'csharp',go:'go',rs:'rust',php:'php',rb:'ruby',html:'html',htm:'html',css:'css',scss:'scss',less:'less',json:'json',jsonc:'json',yaml:'yaml',yml:'yaml',md:'markdown',markdown:'markdown',sql:'sql',sh:'shell',bash:'shell',zsh:'shell',ps1:'powershell',xml:'xml',svg:'xml',kt:'kotlin',kts:'kotlin',swift:'swift',dart:'dart',lua:'lua',pl:'perl',r:'r',dockerfile:'dockerfile',ini:'ini',toml:'ini',vue:'html',svelte:'html'};
-  const language=languageByExtension[ext]||(monaco.languages.getLanguages().find(item=>item.extensions?.includes('.'+ext))?.id)||'plaintext';
-  try { require.config({paths:{vs:'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs'}}); require(['vs/editor/editor.main'],()=>{
-    const mount=$('githubEditorMount'); if(!mount)return;
-    const old=$('githubEditorCode'); if(old)old.remove();
-    githubMonacoEditor=monaco.editor.create(mount,{value,language,theme:'vs-dark',automaticLayout:true,minimap:{enabled:false},fontSize:13,lineHeight:21,tabSize:2,wordWrap:'off',scrollBeyondLastLine:false,roundedSelection:false,renderWhitespace:'selection'});
-  },()=>{say('Éditeur avancé indisponible : mode texte activé.');}); } catch { /* Le textarea reste disponible si le CDN est inaccessible. */ }
+  try {
+    require.config({paths:{vs:'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs'}});
+    require(['vs/editor/editor.main'],()=>{
+      const mount=$('githubEditorMount'); if(!mount)return;
+      const language=languageByExtension[ext]||(monaco.languages.getLanguages().find(item=>item.extensions?.includes('.'+ext))?.id)||'plaintext';
+      const old=$('githubEditorCode'); if(old)old.remove();
+      githubMonacoEditor=monaco.editor.create(mount,{value,language,theme:'vs-dark',automaticLayout:true,minimap:{enabled:false},fontSize:13,lineHeight:21,tabSize:2,wordWrap:'off',scrollBeyondLastLine:false,roundedSelection:false,renderWhitespace:'selection'});
+    },()=>{say('Éditeur avancé indisponible : mode texte activé.');});
+  } catch { /* Le textarea reste disponible si le CDN est inaccessible. */ }
 }
 
 async function createGithubFile() {
