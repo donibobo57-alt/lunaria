@@ -418,6 +418,10 @@ function getBackupTables() {
 const SUPABASE_URL = 'https://zzobvavbaflmwxwdyfnz.supabase.co';
 const SUPABASE_BACKUP_BUCKET = 'lunaria-private-backups';
 const SUPABASE_KEY = process.env.SUPABASE_SECRET_KEY || '';
+// DBByte REST API uses a scoped Bearer API key (not an S3 access/secret pair).
+const DBBYTE_API_KEY = process.env.DBBYTE_ACCESS_KEY || '';
+const DBBYTE_BUCKET = process.env.DBBYTE_BUCKET || 'lunaria-backups';
+const DBBYTE_API_URL = 'https://api.dbbyte.com';
 let remoteBackupReady = false;
 function supabaseHeaders(extra={}) {
   const key=SUPABASE_KEY;
@@ -475,26 +479,82 @@ async function ensureBackupBucket() {
   }
   remoteBackupReady=true;
 }
-async function listRemoteBackups(strict=false) {
-  try {
-    await ensureBackupBucket();
-    const response=await storageRequest('/object/list/'+SUPABASE_BACKUP_BUCKET,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefix:'',limit:100,offset:0,sortBy:{column:'created_at',order:'desc'}})});
-    const items=await response.json();
-    remoteBackupReady=true;
-    return items.filter(x=>/^lunaria-full-\d{8}T\d{6}(?:\d{3})?Z\.json\.enc$/.test(x.name||'')).map(x=>({name:x.name,createdAt:x.created_at||new Date().toISOString(),size:x.metadata?.size||0,remote:true})).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
-  } catch(error) {
-    console.error('[Lunaria] Sauvegardes Supabase indisponibles:',error.message);
-    if(strict) throw error;
-    return [];
+async function dbbyteRequest(path, options={}) {
+  if(!DBBYTE_API_KEY || !/^dbk_[A-Za-z0-9_-]+$/.test(DBBYTE_API_KEY)) throw new Error('Clé API DBByte absente ou invalide.');
+  if(!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(DBBYTE_BUCKET)) throw new Error('Nom de bucket DBByte invalide.');
+  const response=await fetch(DBBYTE_API_URL+path,{...options,headers:{Authorization:'Bearer '+DBBYTE_API_KEY,...(options.headers||{})},signal:AbortSignal.timeout(20000)});
+  if(!response.ok) {
+    const message=await response.text().catch(()=> '');
+    throw new Error('DBByte ('+response.status+'): '+message.slice(0,240));
   }
+  return response;
+}
+async function listDbbyteBackups() {
+  if(!DBBYTE_API_KEY) return [];
+  const all=[]; let cursor=null;
+  for(let page=0;page<20;page++) {
+    const query=new URLSearchParams({limit:'100'});
+    if(cursor) query.set('cursor',cursor);
+    const response=await dbbyteRequest('/storage/'+encodeURIComponent(DBBYTE_BUCKET)+'/list?'+query.toString());
+    const payload=await response.json();
+    for(const item of Array.isArray(payload.files)?payload.files:[]) {
+      const name=item.name||'';
+      if(/^lunaria-full-\d{8}T\d{6}(?:\d{3})?Z\.json\.enc$/.test(name)) all.push({name,createdAt:item.updatedAt||item.createdAt||new Date().toISOString(),size:item.size||0,remote:true,providers:['dbbyte']});
+    }
+    cursor=payload.nextCursor||null;
+    if(!cursor) break;
+  }
+  return all;
+}
+async function listRemoteBackups(strict=false) {
+  const results=await Promise.allSettled([
+    SUPABASE_KEY ? (async()=>{
+      await ensureBackupBucket();
+      const response=await storageRequest('/object/list/'+SUPABASE_BACKUP_BUCKET,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefix:'',limit:100,offset:0,sortBy:{column:'created_at',order:'desc'}})});
+      const items=await response.json(); remoteBackupReady=true;
+      return items.filter(x=>/^lunaria-full-\d{8}T\d{6}(?:\d{3})?Z\.json\.enc$/.test(x.name||'')).map(x=>({name:x.name,createdAt:x.created_at||new Date().toISOString(),size:x.metadata?.size||0,remote:true,providers:['supabase']}));
+    })() : Promise.resolve([]),
+    listDbbyteBackups()
+  ]);
+  const errors=results.filter(x=>x.status==='rejected').map(x=>x.reason);
+  for(const error of errors) console.error('[Lunaria] Fournisseur de sauvegarde distant indisponible:',error.message);
+  if(strict && results.every(x=>x.status==='rejected')) throw new Error('Aucun fournisseur de sauvegarde distant ne répond : '+errors.map(e=>e.message).join(' | '));
+  const merged=new Map();
+  for(const result of results) if(result.status==='fulfilled') for(const item of result.value) {
+    const previous=merged.get(item.name);
+    merged.set(item.name,previous?{...previous,providers:[...new Set([...(previous.providers||[]),...(item.providers||[])])],size:Math.max(previous.size||0,item.size||0)}:item);
+  }
+  return [...merged.values()].sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
 }
 async function uploadRemoteBackup(name,snapshot) {
-  await ensureBackupBucket();
-  await storageRequest('/object/'+SUPABASE_BACKUP_BUCKET+'/'+encodeURIComponent(name.endsWith('.json.enc')?name:name+'.enc'),{method:'POST',headers:{'Content-Type':'application/octet-stream','x-upsert':'true'},body:encryptBackup(snapshot)});
+  const objectName=name.endsWith('.json.enc')?name:name+'.enc';
+  const encrypted=encryptBackup(snapshot);
+  const results=await Promise.allSettled([
+    SUPABASE_KEY ? (async()=>{await ensureBackupBucket();await storageRequest('/object/'+SUPABASE_BACKUP_BUCKET+'/'+encodeURIComponent(objectName),{method:'POST',headers:{'Content-Type':'application/octet-stream','x-upsert':'true'},body:encrypted});return 'supabase';})() : Promise.reject(new Error('Clé Supabase absente')),
+    DBBYTE_API_KEY ? (async()=>{const form=new FormData();form.append('file',new Blob([encrypted],{type:'application/octet-stream'}),objectName);await dbbyteRequest('/storage/'+encodeURIComponent(DBBYTE_BUCKET)+'/upload?overwrite=true',{method:'POST',body:form});return 'dbbyte';})() : Promise.reject(new Error('Clé DBByte absente'))
+  ]);
+  const succeeded=results.filter(x=>x.status==='fulfilled').map(x=>x.value);
+  const failed=results.filter(x=>x.status==='rejected').map(x=>x.reason.message);
+  if(!succeeded.length) throw new Error(failed.join(' | ')||'Aucun fournisseur distant configuré.');
+  return {succeeded,failed};
 }
-async function downloadRemoteBackup(name) {
-  const response=await storageRequest('/object/'+SUPABASE_BACKUP_BUCKET+'/'+encodeURIComponent(name));
-  return decryptBackup(Buffer.from(await response.arrayBuffer()));
+async function downloadRemoteBackup(name,preferredProvider=null) {
+  const providers=preferredProvider?[preferredProvider]:['supabase','dbbyte'];
+  const errors=[];
+  for(const provider of providers) {
+    try {
+      let bytes;
+      if(provider==='supabase' && SUPABASE_KEY) {
+        const response=await storageRequest('/object/'+SUPABASE_BACKUP_BUCKET+'/'+encodeURIComponent(name));
+        bytes=Buffer.from(await response.arrayBuffer());
+      } else if(provider==='dbbyte' && DBBYTE_API_KEY) {
+        const response=await dbbyteRequest('/storage/'+encodeURIComponent(DBBYTE_BUCKET)+'/download/'+encodeURIComponent(name));
+        bytes=Buffer.from(await response.arrayBuffer());
+      } else continue;
+      return decryptBackup(bytes);
+    } catch(error) { errors.push(provider+': '+error.message); }
+  }
+  throw new Error('Téléchargement distant impossible : '+errors.join(' | '));
 }
 
 let backupRunning = false;
@@ -557,10 +617,19 @@ async function createFullBackup(reason='manual') {
     const files=listBackups(); for(const old of files.slice(12)) fs.unlinkSync(path.join(BACKUP_DIR,old.name));
     let remote=false, remoteError='';
     try {
-      await uploadRemoteBackup(name,snapshot);
-      const verified=await downloadRemoteBackup(name);
-      if(verified.format!=='lunaria-full-v2'||verified.createdAt!==snapshot.createdAt||JSON.stringify(verified.tableCounts)!==JSON.stringify(snapshot.tableCounts)) throw new Error('La vérification de la sauvegarde distante a échoué.');
+      const uploaded=await uploadRemoteBackup(name,snapshot);
+      const verifiedProviders=[];
+      for(const provider of uploaded.succeeded) {
+        try {
+          const verified=await downloadRemoteBackup(name,provider);
+          if(verified.format!=='lunaria-full-v2'||verified.createdAt!==snapshot.createdAt||JSON.stringify(verified.tableCounts)!==JSON.stringify(snapshot.tableCounts)) throw new Error('Vérification de contenu incorrecte.');
+          verifiedProviders.push(provider);
+        } catch(error) { console.error('[Lunaria] Vérification DB distante échouée ('+provider+'):',error.message); }
+      }
+      if(!verifiedProviders.length) throw new Error('Aucune copie distante n’a pu être relue et vérifiée.');
       remote=true;
+      if(uploaded.failed.length) remoteError=uploaded.failed.join(' | ');
+      console.log('[Lunaria] Sauvegarde distante vérifiée sur : '+verifiedProviders.join(', ')+'.');
     } catch(error) { remoteError=error.message; console.error('[Lunaria] Copie distante impossible:',remoteError); }
     if(remote) lastAutomaticBackup=Date.now();
     else lastAutomaticBackup=0;
