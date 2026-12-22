@@ -51,6 +51,8 @@ async function api(path, body, method = body ? 'POST' : 'GET') {
 
 let registrationDraft = null;
 function auth(sessionUnavailable = false) {
+  const topActions=document.querySelector('.top-actions');
+  if(topActions) topActions.hidden=true;
   $('nav').innerHTML = '';
   $('view').innerHTML = `<section class="auth-card"><div class="auth-emblem">✦</div><h2>Bienvenue sur Lunaria</h2><p>Ton espace doux pour tes bots et tes scripts.</p>${sessionUnavailable && session ? '<p class="auth-session-note">Ta dernière session est conservée sur cet appareil. Après une mise à jour ou un redémarrage, recharge Lunaria pour retrouver ton compte. Si ta session a réellement expiré, reconnecte-toi.</p>' : ''}
     <label>Pseudo ou @identifiant<input id="n" autocomplete="username" placeholder="Ton pseudo"></label>
@@ -155,6 +157,8 @@ async function show(next) {
   page = next;
   if(next!=='Bots' && botUptimeTimer){clearInterval(botUptimeTimer);botUptimeTimer=null;}
   me = await api('/me');
+  const topActions=document.querySelector('.top-actions');
+  if(topActions) topActions.hidden=false;
   $('credit').textContent = me.credit;
   try { if(!appBrandingCache) appBrandingCache=await api('/branding'); const brand=appBrandingCache; document.title=brand.name||'Lunaria'; const brandTitle=document.querySelector('.brand h1'); if(brandTitle)brandTitle.textContent=brand.name||'Lunaria'; const logo=document.querySelector('.brand-mark img'); if(logo)logo.src=brand.icon+'?v=1'; if(brand.background)$('wallpaper').style.backgroundImage='url("'+brand.background+'")'; } catch {}
   // Le logo officiel reste réservé à l'identité de l'application ; le fond est indépendant.
