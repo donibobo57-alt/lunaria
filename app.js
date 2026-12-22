@@ -342,15 +342,16 @@ async function disconnectGithub() {
 async function openGithubRepo(path = '') {
   const input=$('ghRepo');
   const raw=input ? input.value.trim() : (githubRepoState ? githubRepoState.fullName : '');
-  const match=raw.match(/(?:github\\.com\\/)?([A-Za-z0-9_.-]+)\\/([A-Za-z0-9_.-]+)/i);
+  const match=raw.match(/(?:github\.com\/)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i);
   if(!match) return say('Entre un dépôt au format propriétaire/nom');
-  const owner=match[1], name=match[2].replace(/\\.git$/i,'');
+  const owner=match[1], name=match[2].replace(/\.git$/i,'');
   try {
     const meta=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name));
     const listing=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/files?ref='+encodeURIComponent(meta.defaultBranch)+'&path='+encodeURIComponent(path));
     githubRepoState={fullName:meta.name,owner,name,branch:meta.defaultBranch,path,private:meta.private};
     const crumbs=path ? path.split('/') : [];
-    $('githubBrowser').innerHTML=`<section><div class="github-project-head"><div><h3>${esc(meta.name)}</h3><p>${esc(meta.description)}<br>Branche : ${esc(meta.defaultBranch)} · ${meta.private?'Dépôt privé':'Dépôt public'} · ⭐ ${meta.stars}</p></div><a href="${esc(meta.htmlUrl)}" target="_blank" rel="noopener">GitHub ↗</a></div><div class="github-toolbar"><button class="ghost" onclick="openGithubRepo('')">Racine</button>${crumbs.map((part,i)=>'<button class="ghost" onclick="openGithubRepo(\\''+esc(crumbs.slice(0,i+1).join('/'))+'\\')">'+esc(part)+'</button>').join('')}<button onclick="createGithubFile()">+ Nouveau fichier</button></div><div class="github-workspace"><aside class="github-tree">${listing.items.map(item=>{const safe=encodeURIComponent(item.path).replace(/'/g,'%27');return '<button class="github-tree-item" onclick="'+(item.type==='dir'?"openGithubRepo(decodeURIComponent('"+safe+"'))":"readGithubFile(decodeURIComponent('"+safe+"'))")+'">'+(item.type==='dir'?'📁 ':'📄 ')+esc(item.name)+'</button>';}).join('')||'<p>Dossier vide.</p>'}</aside><div class="github-editor" id="githubFilePreview"><p>Sélectionne un fichier ou crée-en un.</p></div></div></section>`;
+    const crumbButtons=crumbs.map((part,i)=>{const target=encodeURIComponent(crumbs.slice(0,i+1).join('/'));return `<button class="ghost" onclick="openGithubRepo(decodeURIComponent('${target}'))">${esc(part)}</button>`;}).join('');
+    $('githubBrowser').innerHTML=`<section><div class="github-project-head"><div><h3>${esc(meta.name)}</h3><p>${esc(meta.description)}<br>Branche : ${esc(meta.defaultBranch)} · ${meta.private?'Dépôt privé':'Dépôt public'} · ⭐ ${meta.stars}</p></div><a href="${esc(meta.htmlUrl)}" target="_blank" rel="noopener">GitHub ↗</a></div><div class="github-toolbar"><button class="ghost" onclick="openGithubRepo('')">Racine</button>${crumbButtons}<button onclick="createGithubFile()">+ Nouveau fichier</button></div><div class="github-workspace"><aside class="github-tree">${listing.items.map(item=>{const safe=encodeURIComponent(item.path).replace(/'/g,'%27');return '<button class="github-tree-item" onclick="'+(item.type==='dir'?"openGithubRepo(decodeURIComponent('"+safe+"'))":"readGithubFile(decodeURIComponent('"+safe+"'))")+'">'+(item.type==='dir'?'📁 ':'📄 ')+esc(item.name)+'</button>';}).join('')||'<p>Dossier vide.</p>'}</aside><div class="github-editor" id="githubFilePreview"><p>Sélectionne un fichier ou crée-en un.</p></div></div></section>`;
   } catch(error) { say(error.message); }
 }
 async function readGithubFile(path) {
@@ -382,7 +383,7 @@ function mountGithubEditor(value,filePath) {
 async function createGithubFile() {
   if(!githubRepoState)return;
   const name=prompt('Nom et chemin du fichier (ex. src/index.js) :'); if(!name)return;
-  const clean=name.trim().replace(/^\\/+|\\/+$/g,'');
+  const clean=name.trim().replace(/^\/+|\/+$/g,'');
   if(!clean||clean.split('/').some(part=>!part||part==='..'))return say('Chemin invalide.');
   githubOpenFile={path:(githubRepoState.path?githubRepoState.path+'/':'')+clean,sha:'',content:''};
   const target=$('githubFilePreview');
@@ -400,7 +401,7 @@ async function saveGithubFile() {
 async function renameGithubFile() {
   if(!githubRepoState||!githubOpenFile?.sha)return;
   const next=prompt('Nouveau chemin du fichier :',githubOpenFile.path); if(!next||next===githubOpenFile.path)return;
-  const clean=next.trim().replace(/^\\/+|\\/+$/g,''); if(!clean||clean.split('/').some(part=>!part||part==='..'))return say('Chemin invalide.');
+  const clean=next.trim().replace(/^\/+|\/+$/g,''); if(!clean||clean.split('/').some(part=>!part||part==='..'))return say('Chemin invalide.');
   try {
     const content=githubMonacoEditor?githubMonacoEditor.getValue():($('githubEditorCode')?.value??githubOpenFile.content);
     const created=await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/file',{path:clean,content,branch:githubRepoState.branch,message:'Renommage depuis Lunaria : '+clean});
