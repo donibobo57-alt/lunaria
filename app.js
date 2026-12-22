@@ -319,6 +319,7 @@ async function toggleBotScript(slot,id,installed) {
 
 let githubRepoState = null;
 let githubOpenFile = null;
+let githubMonacoEditor = null;
 async function githubPage() {
   $('view').innerHTML = `<section><h2>Espace GitHub</h2><p>Connecte ton compte GitHub pour ouvrir tes dépôts privés ou publics, modifier les fichiers et enregistrer chaque changement sous forme de commit.</p><div id="githubConnection"><p>Vérification de la connexion…</p></div><label>URL ou nom du dépôt<input id="ghRepo" placeholder="proprietaire/nom-du-depot"></label><button onclick="openGithubRepo()">Ouvrir le projet</button></section><div id="githubBrowser"></div>`;
   try { const state=await api('/github/connection'); renderGithubConnection(state); } catch(error) { const n=$('githubConnection'); if(n)n.textContent=error.message; }
@@ -360,10 +361,24 @@ async function readGithubFile(path) {
     githubOpenFile={path:file.path,sha:file.sha||'',content:file.content};
     const target=$('githubFilePreview'); if(!target)return;
     const ext=(path.split('.').pop()||'txt').toLowerCase();
-    target.innerHTML='<div class="github-editor-head"><strong>'+esc(file.path)+'</strong><span>'+esc(ext.toUpperCase())+'</span></div><textarea id="githubEditorCode" class="github-code-editor" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea><div class="github-editor-actions"><button onclick="saveGithubFile()">Enregistrer un commit</button><button class="ghost" onclick="renameGithubFile()">Renommer</button><button class="ghost" onclick="deleteGithubFile()">Supprimer</button></div><p class="hint">Le code est stocké dans GitHub. Lunaria ne l’exécute pas automatiquement : l’hébergement du code importé nécessite un environnement d’exécution isolé.</p>';
-    $('githubEditorCode').value=file.content;
+    target.innerHTML='<div class="github-editor-head"><strong>'+esc(file.path)+'</strong><span>'+esc(ext.toUpperCase())+'</span></div><div id="githubEditorMount" class="github-monaco-mount"><textarea id="githubEditorCode" class="github-code-editor" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></div><div class="github-editor-actions"><button onclick="saveGithubFile()">Enregistrer un commit</button><button class="ghost" onclick="renameGithubFile()">Renommer</button><button class="ghost" onclick="deleteGithubFile()">Supprimer</button></div><p class="hint">Le code est stocké dans GitHub. Lunaria ne l’exécute pas automatiquement : l’hébergement du code importé nécessite un environnement d’exécution isolé.</p>';
+    $('githubEditorCode').value=file.content; mountGithubEditor(file.content,path);
   } catch(error) { say(error.message); }
 }
+function mountGithubEditor(value,filePath) {
+  if(githubMonacoEditor){githubMonacoEditor.dispose();githubMonacoEditor=null;}
+  const fallback=$('githubEditorCode'); if(fallback) fallback.value=value;
+  if(typeof require!=='function'||!$('githubEditorMount'))return;
+  const ext=(String(filePath).split('.').pop()||'').toLowerCase();
+  const languageByExtension={js:'javascript',mjs:'javascript',cjs:'javascript',jsx:'javascript',ts:'typescript',tsx:'typescript',py:'python',java:'java',c:'c',h:'cpp',cpp:'cpp',cc:'cpp',cs:'csharp',go:'go',rs:'rust',php:'php',rb:'ruby',html:'html',htm:'html',css:'css',scss:'scss',less:'less',json:'json',jsonc:'json',yaml:'yaml',yml:'yaml',md:'markdown',markdown:'markdown',sql:'sql',sh:'shell',bash:'shell',zsh:'shell',ps1:'powershell',xml:'xml',svg:'xml',kt:'kotlin',kts:'kotlin',swift:'swift',dart:'dart',lua:'lua',pl:'perl',r:'r',dockerfile:'dockerfile',ini:'ini',toml:'ini',vue:'html',svelte:'html'};
+  const language=languageByExtension[ext]||'plaintext';
+  try { require.config({paths:{vs:'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs'}}); require(['vs/editor/editor.main'],()=>{
+    const mount=$('githubEditorMount'); if(!mount)return;
+    const old=$('githubEditorCode'); if(old)old.remove();
+    githubMonacoEditor=monaco.editor.create(mount,{value,language,theme:'vs-dark',automaticLayout:true,minimap:{enabled:false},fontSize:13,lineHeight:21,tabSize:2,wordWrap:'off',scrollBeyondLastLine:false,roundedSelection:false,renderWhitespace:'selection'});
+  },()=>{say('Éditeur avancé indisponible : mode texte activé.');}); } catch { /* Le textarea reste disponible si le CDN est inaccessible. */ }
+}
+
 async function createGithubFile() {
   if(!githubRepoState)return;
   const name=prompt('Nom et chemin du fichier (ex. src/index.js) :'); if(!name)return;
@@ -371,11 +386,11 @@ async function createGithubFile() {
   if(!clean||clean.split('/').some(part=>!part||part==='..'))return say('Chemin invalide.');
   githubOpenFile={path:(githubRepoState.path?githubRepoState.path+'/':'')+clean,sha:'',content:''};
   const target=$('githubFilePreview');
-  if(target) target.innerHTML='<div class="github-editor-head"><strong>'+esc(githubOpenFile.path)+'</strong><span>NOUVEAU FICHIER</span></div><textarea id="githubEditorCode" class="github-code-editor" spellcheck="false"></textarea><div class="github-editor-actions"><button onclick="saveGithubFile()">Créer et committer</button></div>';
+  if(target) { target.innerHTML='<div class="github-editor-head"><strong>'+esc(githubOpenFile.path)+'</strong><span>NOUVEAU FICHIER</span></div><div id="githubEditorMount" class="github-monaco-mount"><textarea id="githubEditorCode" class="github-code-editor" spellcheck="false"></textarea></div><div class="github-editor-actions"><button onclick="saveGithubFile()">Créer et committer</button></div>'; mountGithubEditor('',githubOpenFile.path); }
 }
 async function saveGithubFile() {
   if(!githubRepoState||!githubOpenFile)return;
-  const content=$('githubEditorCode')?.value??'';
+  const content=githubMonacoEditor?githubMonacoEditor.getValue():($('githubEditorCode')?.value??'');
   try {
     const result=await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/file',{path:githubOpenFile.path,content,sha:githubOpenFile.sha,branch:githubRepoState.branch,message:'Mise à jour depuis Lunaria : '+githubOpenFile.path});
     githubOpenFile.sha=result.sha; githubOpenFile.content=content; say('Commit enregistré sur GitHub.'); await openGithubRepo(githubRepoState.path);
@@ -387,7 +402,7 @@ async function renameGithubFile() {
   const next=prompt('Nouveau chemin du fichier :',githubOpenFile.path); if(!next||next===githubOpenFile.path)return;
   const clean=next.trim().replace(/^\\/+|\\/+$/g,''); if(!clean||clean.split('/').some(part=>!part||part==='..'))return say('Chemin invalide.');
   try {
-    const content=$('githubEditorCode')?.value??githubOpenFile.content;
+    const content=githubMonacoEditor?githubMonacoEditor.getValue():($('githubEditorCode')?.value??githubOpenFile.content);
     const created=await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/file',{path:clean,content,branch:githubRepoState.branch,message:'Renommage depuis Lunaria : '+clean});
     await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/file',{path:githubOpenFile.path,sha:githubOpenFile.sha,branch:githubRepoState.branch},'DELETE');
     githubOpenFile={path:clean,sha:created.sha,content}; say('Fichier renommé. Deux commits ont été créés.'); await openGithubRepo(''); await readGithubFile(clean);
