@@ -66,6 +66,7 @@ function route(method, routePath, handler, open = false) {
       }
 
       const result = await handler(req, user);
+      let responseData = result || { ok: true };
       // Toute mutation métier déclenche une sauvegarde chiffrée vérifiée.
       // Les connexions/déconnexions seules ne justifient pas un snapshot complet.
       if (['post', 'put', 'patch', 'delete'].includes(method) &&
@@ -75,12 +76,14 @@ function route(method, routePath, handler, open = false) {
         if (!backup.remote) {
           lastAutomaticBackup = 0;
           console.error('[Lunaria] Mutation enregistrée mais sauvegarde distante non confirmée :', routePath, backup.remoteError || backup.message || 'sauvegarde déjà en cours');
-          if (result && typeof result === 'object' && !Array.isArray(result)) {
-            result.backupWarning = 'La sauvegarde distante n’a pas encore été confirmée. Réessaie dans un instant.';
+          if (responseData && typeof responseData === 'object' && !Array.isArray(responseData)) {
+            responseData.backupWarning = 'La sauvegarde distante n’a pas encore été confirmée. Réessaie dans un instant.';
+          } else {
+            responseData = { ok: true, backupWarning: 'La sauvegarde distante n’a pas encore été confirmée. Réessaie dans un instant.' };
           }
         }
       }
-      return res.json(result || { ok: true });
+      return res.json(responseData);
     } catch (error) {
       if (error instanceof HttpError) {
         return res.status(error.status).json({ error: error.message });
