@@ -319,6 +319,7 @@ async function toggleBotScript(slot,id,installed) {
 }
 
 let githubRepoState = null;
+let githubSelectedFile = null;
 async function githubPage() {
   $('view').innerHTML = `<section><h2>Dépôts GitHub</h2><p>Explore les dépôts publics. Les dépôts privés sont accessibles si GITHUB_TOKEN est configuré sur le serveur avec les droits de lecture.</p><label>URL ou nom du dépôt<input id="ghRepo" placeholder="ex. octocat/Hello-World"></label><button onclick="openGithubRepo()">Ouvrir le dépôt</button></section><div id="githubBrowser"></div><div class="github-import-panel"><label>Associer au bot<select id="githubTargetBot"><option value="1">Bot 1</option><option value="2">Bot 2</option><option value="3">Bot 3</option></select></label><button onclick="importGithubCommands()">Importer comme commandes slash</button><p>Importe les commandes compatibles trouvées dans les fichiers JavaScript/JSON. Les fichiers sources restent en lecture seule : Lunaria ne clone pas le dépôt complet et n’exécute pas de code arbitraire.</p></div>`;
 }
@@ -346,7 +347,22 @@ async function readGithubFile(path) {
   const {owner,name,branch}=githubRepoState;
   const file=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/read?ref='+encodeURIComponent(branch)+'&path='+encodeURIComponent(path));
   const target=$('githubFilePreview');
-  if(target) target.innerHTML='<h3>'+esc(file.path)+'</h3><pre>'+esc(file.content)+'</pre><p>Lecture seule : le code importé n’est jamais exécuté par Lunaria. Utilise « Importer comme commandes slash » pour convertir les fichiers compatibles.</p>';
+  if(target) {
+    const canUse=/\.(?:js|json)$/i.test(file.name);
+    githubSelectedFile=file;
+    target.innerHTML='<h3>'+esc(file.path)+'</h3><pre>'+esc(file.content)+'</pre><p>Le code reste en lecture seule tant que tu ne le copies pas dans ton éditeur. Lunaria ne l’exécute pas automatiquement.</p>'+(canUse?'<button onclick="useGithubFileInScript()">Copier ce fichier dans l’éditeur de script</button>':'');
+  }
+}
+async function useGithubFileInScript() {
+  if(!githubSelectedFile) return say('Sélectionne d’abord un fichier GitHub.');
+  const slot=Number($('githubTargetBot')?.value||1);
+  const file=githubSelectedFile;
+  await showCustomBotScripts(slot);
+  $('customScriptName').value=('GitHub · '+file.name).slice(0,60);
+  $('customJsCode').value=file.content;
+  updateSlashCommandPreview();
+  $('customJsCode').scrollIntoView({behavior:'smooth',block:'center'});
+  say('Fichier copié dans l’éditeur. Vérifie son format avant de l’enregistrer.');
 }
 
 function field(id, label, value, type = 'text') {
