@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'lunaria-shell-v13';
+const CACHE_NAME = 'lunaria-shell-v14';
 const APP_SHELL = [
   '/',
   '/index.html',
