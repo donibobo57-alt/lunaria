@@ -34,8 +34,16 @@ function recentAttempts(store, key, windowMs, now = Date.now()) {
   return recent;
 }
 
-function fail(message) {
-  throw new Error(message);
+class HttpError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.name = 'HttpError';
+    this.status = status;
+  }
+}
+
+function fail(message, status = 400) {
+  throw new HttpError(message, status);
 }
 
 function route(method, routePath, handler, open = false) {
@@ -60,11 +68,17 @@ function route(method, routePath, handler, open = false) {
       const result = await handler(req, user);
       return res.json(result || { ok: true });
     } catch (error) {
-      const message = error && error.message
-        ? error.message
-        : 'Erreur serveur';
+      if (error instanceof HttpError) {
+        return res.status(error.status).json({ error: error.message });
+      }
 
-      return res.status(400).json({ error: message });
+      console.error(
+        '[Lunaria] Erreur API ' + method.toUpperCase() + ' ' + routePath + ':',
+        error && (error.stack || error.message) ? (error.stack || error.message) : error
+      );
+      return res.status(500).json({
+        error: 'Une erreur interne est survenue. Réessaie plus tard.'
+      });
     }
   });
 }
