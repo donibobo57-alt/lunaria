@@ -19,6 +19,7 @@ const sessionHash = token => crypto.createHash('sha256').update(token).digest('h
 const attempts = new Map();
 const registrationAttempts = new Map();
 const RATE_LIMIT_MAP_MAX = 5000;
+let databaseHealth = { status: 'starting', checkedAt: null, errors: [], userCount: null };
 function recentAttempts(store, key, windowMs, now = Date.now()) {
   const recent = (store.get(key) || []).filter(time => Number.isFinite(time) && now - time < windowMs);
   if (recent.length) store.set(key, recent);
@@ -60,6 +61,9 @@ function route(method, routePath, handler, open = false) {
 
       if (!open && !user) {
         return res.status(401).json({ error: 'Connecte-toi' });
+      }
+      if (['post', 'put', 'patch', 'delete'].includes(method) && databaseHealth.status === 'degraded' && !open) {
+        return res.status(503).json({ error: 'Base de données en état dégradé : les modifications sont temporairement bloquées pour protéger les données.' });
       }
       if (!open && user && readSetting('app_locked','false')==='true' && user.role!=='owner' && routePath!=='/logout') {
         return res.status(423).json({ error: 'Lunaria est en mode maintenance. Seul l’Owner peut accéder à l’application pour le moment.' });
@@ -423,6 +427,7 @@ const DBBYTE_API_KEY = process.env.DBBYTE_ACCESS_KEY || '';
 const DBBYTE_BUCKET = process.env.DBBYTE_BUCKET || 'lunaria-backups';
 const DBBYTE_API_URL = 'https://api.dbbyte.com';
 let remoteBackupReady = false;
+let dbbyteBackupReady = false;
 function supabaseHeaders(extra={}) {
   const key=SUPABASE_KEY;
   if (!key || !(key.startsWith('sb_secret_') || (key.startsWith('eyJ') && key.split('.').length===3))) {
@@ -497,7 +502,9 @@ async function listDbbyteBackups() {
     if(cursor) query.set('cursor',cursor);
     const response=await dbbyteRequest('/storage/'+encodeURIComponent(DBBYTE_BUCKET)+'/list?'+query.toString());
     const payload=await response.json();
-    for(const item of Array.isArray(payload.files)?payload.files:[]) {
+    if(!Array.isArray(payload.files)) throw new Error('Réponse de liste DBByte invalide.');
+    dbbyteBackupReady=true;
+    for(const item of payload.files) {
       const name=item.name||'';
       if(/^lunaria-full-\d{8}T\d{6}(?:\d{3})?Z\.json\.enc$/.test(name)) all.push({name,createdAt:item.updatedAt||item.createdAt||new Date().toISOString(),size:item.size||0,remote:true,providers:['dbbyte']});
     }
@@ -518,12 +525,12 @@ async function listRemoteBackups(strict=false) {
   ]);
   const errors=results.filter(x=>x.status==='rejected').map(x=>x.reason);
   for(const error of errors) console.error('[Lunaria] Fournisseur de sauvegarde distant indisponible:',error.message);
-  if(strict && results.every(x=>x.status==='rejected')) throw new Error('Aucun fournisseur de sauvegarde distant ne répond : '+errors.map(e=>e.message).join(' | '));
   const merged=new Map();
   for(const result of results) if(result.status==='fulfilled') for(const item of result.value) {
     const previous=merged.get(item.name);
     merged.set(item.name,previous?{...previous,providers:[...new Set([...(previous.providers||[]),...(item.providers||[])])],size:Math.max(previous.size||0,item.size||0)}:item);
   }
+  if(strict && errors.length && merged.size===0) throw new Error('Aucun fournisseur distant ne permet de vérifier les sauvegardes : '+errors.map(e=>e.message).join(' | '));
   return [...merged.values()].sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
 }
 async function uploadRemoteBackup(name,snapshot) {
@@ -531,7 +538,7 @@ async function uploadRemoteBackup(name,snapshot) {
   const encrypted=encryptBackup(snapshot);
   const results=await Promise.allSettled([
     SUPABASE_KEY ? (async()=>{await ensureBackupBucket();await storageRequest('/object/'+SUPABASE_BACKUP_BUCKET+'/'+encodeURIComponent(objectName),{method:'POST',headers:{'Content-Type':'application/octet-stream','x-upsert':'true'},body:encrypted});return 'supabase';})() : Promise.reject(new Error('Clé Supabase absente')),
-    DBBYTE_API_KEY ? (async()=>{const form=new FormData();form.append('file',new Blob([encrypted],{type:'application/octet-stream'}),objectName);await dbbyteRequest('/storage/'+encodeURIComponent(DBBYTE_BUCKET)+'/upload?overwrite=true',{method:'POST',body:form});return 'dbbyte';})() : Promise.reject(new Error('Clé DBByte absente'))
+    DBBYTE_API_KEY ? (async()=>{const form=new FormData();form.append('file',new Blob([encrypted],{type:'application/octet-stream'}),objectName);await dbbyteRequest('/storage/'+encodeURIComponent(DBBYTE_BUCKET)+'/upload?overwrite=true',{method:'POST',body:form});dbbyteBackupReady=true;return 'dbbyte';})() : Promise.reject(new Error('Clé DBByte absente'))
   ]);
   const succeeded=results.filter(x=>x.status==='fulfilled').map(x=>x.value);
   const failed=results.filter(x=>x.status==='rejected').map(x=>x.reason.message);
@@ -590,6 +597,8 @@ function restoreSnapshot(snapshot) {
           db.prepare('INSERT INTO "'+table+'" ('+keys.map(k=>'"'+k+'"').join(',')+') VALUES ('+keys.map(()=>'?').join(',')+')').run(...keys.map(k=>row[k]));
         }
       }
+      const violations=db.pragma('foreign_key_check');
+      if(violations.length) throw new Error('La sauvegarde restaurée contient des relations invalides.');
     })();
   } finally { db.pragma('foreign_keys = ON'); }
 }
@@ -690,7 +699,7 @@ async function bootstrapRemoteBackup() {
   }
   const backup=await createFullBackup(restored?'post-restore-startup':'startup');
   if(dbWasNew && !backup.remote) throw new Error('La base est neuve mais la sauvegarde distante a échoué : '+(backup.remoteError||backup.message||'erreur inconnue'));
-  if(backup.remote) console.log('[Lunaria] Sauvegarde de démarrage confirmée dans Supabase.');
+  if(backup.remote) console.log('[Lunaria] Sauvegarde de démarrage vérifiée sur un ou plusieurs stockages distants.');
   else if(SUPABASE_KEY) console.error('[Lunaria] Sauvegarde de démarrage uniquement locale:',backup.remoteError);
   lastAutomaticBackup=Date.now();
   return restored;
@@ -700,7 +709,7 @@ route('get','/owner/system-controls',(req,user)=>{ownerOnly(user);return {lockAp
 route('put','/owner/system-controls',(req,user)=>{ownerOnly(user);const b=req.body||{};writeSetting('app_locked',b.lockApp?'true':'false');writeSetting('bots_locked',b.lockBots?'true':'false');writeSetting('tokens_locked',b.lockTokens?'true':'false');if(b.lockBots){for(const slot of db.prepare('SELECT user_id,slot FROM bot_slots').all())botsModule.stop(slot.user_id,slot.slot);}return {ok:true};});
 route('get','/owner/publications',(req,user)=>{ownerOnly(user);return db.prepare("SELECT s.id,s.title,s.description,s.approved,s.visibility,s.created_at,u.name AS author FROM scripts s JOIN users u ON u.id=s.author_id WHERE s.visibility='community' ORDER BY s.approved ASC,s.id DESC").all();});
 route('put','/owner/publications/:id',(req,user)=>{ownerOnly(user);const id=Number(req.params.id),approved=!!(req.body||{}).approved;if(!db.prepare("SELECT id FROM scripts WHERE id=? AND visibility='community'").get(id))fail('Publication introuvable.');db.prepare('UPDATE scripts SET approved=? WHERE id=?').run(approved?1:0,id);return {ok:true};});
-route('get','/owner/console',async (req,user)=>{ownerOnly(user);const backups=await listAllBackups();return {branding:{name:readSetting('app_name','Lunaria'),background:readSetting('app_background',''),icon:readSetting('app_icon','')},protection:{antiRaid:readSetting('anti_raid','true')==='true',antiBot:readSetting('anti_bot','true')==='true',joinLimit:Number(readSetting('raid_join_limit','8'))||8,windowSeconds:Number(readSetting('raid_window_seconds','20'))||20},backups,intervalHours:Number(readSetting('backup_interval_hours','0.0833333333'))||1,storage:remoteBackupReady?'supabase':'unavailable'};});
+route('get','/owner/console',async (req,user)=>{ownerOnly(user);const backups=await listAllBackups();return {branding:{name:readSetting('app_name','Lunaria'),background:readSetting('app_background',''),icon:readSetting('app_icon','')},protection:{antiRaid:readSetting('anti_raid','true')==='true',antiBot:readSetting('anti_bot','true')==='true',joinLimit:Number(readSetting('raid_join_limit','8'))||8,windowSeconds:Number(readSetting('raid_window_seconds','20'))||20},backups,intervalHours:Number(readSetting('backup_interval_hours','0.0833333333'))||1,storage:{supabase:remoteBackupReady,dbbyte:dbbyteBackupReady}};});
 route('put','/owner/console',(req,user)=>{ownerOnly(user);const b=req.body||{},brand=b.branding||{},p=b.protection||{};const name=String(brand.name||'Lunaria').trim().slice(0,32);if(!name)fail('Nom invalide.');
   const image=v=>{if(!v)return '';if(typeof v!=='string'||v.length>3800000||!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(v))fail('Image invalide ou trop volumineuse.');return v;};
   const interval=Number(b.intervalHours);if(!([1,6,12,24].includes(interval)||Math.abs(interval-1/12)<0.00001))fail('Fréquence invalide.');
@@ -709,6 +718,24 @@ route('put','/owner/console',(req,user)=>{ownerOnly(user);const b=req.body||{},b
 });
 route('post','/owner/backups',(req,user)=>{ownerOnly(user);return createFullBackup('manual');});
 route('post','/owner/backups/restore-latest',async (req,user)=>{ownerOnly(user);return {ok:true,...await restoreLatestBackup(),relogin:true};});
+function checkDatabaseIntegrity() {
+  try {
+    const quick=db.pragma('quick_check');
+    const foreignKeys=db.pragma('foreign_key_check');
+    const errors=[];
+    for(const row of quick) for(const value of Object.values(row)) if(value!=='ok') errors.push(String(value));
+    if(foreignKeys.length) errors.push('Relations de clés étrangères invalides : '+foreignKeys.length);
+    const userCount=Number(db.prepare('SELECT COUNT(*) AS count FROM users').get().count)||0;
+    databaseHealth={status:errors.length?'degraded':'ok',checkedAt:new Date().toISOString(),errors:errors.slice(0,5),userCount};
+    if(errors.length) console.error('[Lunaria] Contrôle SQLite : base dégradée. Modifications bloquées.');
+  } catch(error) {
+    databaseHealth={status:'degraded',checkedAt:new Date().toISOString(),errors:['Contrôle SQLite impossible : '+String(error.message).slice(0,160)],userCount:null};
+    console.error('[Lunaria] Contrôle SQLite impossible :',String(error.message).slice(0,160));
+  }
+  return databaseHealth;
+}
+checkDatabaseIntegrity();
+setInterval(()=>checkDatabaseIntegrity(),60000).unref?.();
 let lastAutomaticBackup=(()=>{const latest=listBackups()[0];return latest?Date.parse(latest.createdAt):0;})();
 setInterval(async ()=>{try{const interval=(Number(readSetting('backup_interval_hours','0.0833333333'))||0.0833333333)*3600000;if(Date.now()-lastAutomaticBackup>=interval){const r=await createFullBackup('automatic');if(r.ok && r.remote)lastAutomaticBackup=Date.now();else lastAutomaticBackup=0;}}catch(e){lastAutomaticBackup=0;console.error('[Lunaria] Sauvegarde auto échouée:',e.message);}},60000).unref?.();
 // MODIFIER LE CRÉDIT
@@ -762,12 +789,14 @@ route('put', '/role', (req, user) => {
 // TEST DU SERVEUR
 app.get('/health', (req, res) => {
   const databasePath=process.env.DB_PATH || path.join(__dirname,'lunaria.db');
-  res.json({
-    ok: true,
+  res.status(databaseHealth.status==='degraded'?503:200).json({
+    ok: databaseHealth.status !== 'degraded',
     service: 'lunaria',
     database: 'sqlite',
+    databaseHealth,
     storage: process.env.DB_PATH ? 'configured' : 'ephemeral-local',
     remoteBackups: !!SUPABASE_KEY,
+    remoteBackupProviders: [SUPABASE_KEY ? 'supabase' : null, DBBYTE_API_KEY ? 'dbbyte' : null].filter(Boolean),
     backupEncryption: !!SUPABASE_KEY,
     databaseFilePresent: fs.existsSync(databasePath)
   });
@@ -873,6 +902,8 @@ app.use((error, req, res, next) => {
 
 // DÉMARRAGE
 bootstrapRemoteBackup().then(restored => {
+  checkDatabaseIntegrity();
+  if(databaseHealth.status==='degraded') throw new Error('Le contrôle SQLite a détecté une incohérence. Le serveur reste arrêté pour protéger les données.');
   if(restored) botsModule.reconnectStoredBots();
   app.listen(PORT, '0.0.0.0', () => console.log(`Lunaria écoute sur le port ${PORT}`));
 }).catch(error => {
