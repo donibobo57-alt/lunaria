@@ -36,23 +36,17 @@ Connecte uniquement des applications bot Discord officielles que tu contrôles. 
 
 ## Limites actuelles
 
-L’import GitHub privé et l’écriture/push vers GitHub ne sont pas intégrés. Les messages ne sont pas en temps réel. Les appels audio/vidéo, la présence en direct, les évaluations/avis, favoris, historique de versions, badges temporaires et traduction complète en 50 langues ne sont pas encore implémentés. Les scripts sont des configurations limitées, pas l’exécution de code arbitraire sur le serveur.
+L'import depuis GitHub public est disponible pour les configurations compatibles. L'espace de travail GitHub privé et l'écriture/push vers GitHub ne sont pas encore activés dans la version principale. Les messages ne sont pas en temps réel. Les appels audio/vidéo, la présence en direct, les favoris, l'historique de versions, les badges temporaires et la traduction complète en 50 langues ne sont pas encore implémentés. Les évaluations de profils et de scripts sont disponibles. Les scripts Lunaria sont des configurations limitées : le serveur ne doit pas exécuter de code JavaScript arbitraire fourni par les membres.
+
+## Sauvegardes et stockage
+
+Lunaria crée des sauvegardes complètes chiffrées, tente de confirmer leur copie distante dans Supabase et affiche un avertissement si cette copie n'est pas confirmée. Une sauvegarde est tentée après les mutations de données et au démarrage ; une sauvegarde automatique périodique complète ce mécanisme. La fréquence par défaut est de cinq minutes, et l'Owner peut choisir une fréquence plus longue.
+
+Important : Supabase Storage conserve les copies de sauvegarde, mais n'est pas la base de données principale de l'application. La base active reste SQLite. Sur Render, le stockage local du service est éphémère lorsqu'aucun disque persistant n'est monté. Les sauvegardes réduisent le risque de perte, mais ne remplacent pas un stockage primaire persistant. Une migration vers PostgreSQL doit être préparée et vérifiée avant tout basculement de production.
 
 ## Vérification
 
-Le workflow GitHub Actions vérifie la syntaxe JavaScript et l’initialisation du schéma SQLite. Le endpoint /health confirme que le processus web répond ; il ne remplace pas un test complet des connexions Discord ou des actions utilisateur.
-
-## Vérification email à l'inscription
-
-L'inscription des membres utilise un code à 6 chiffres envoyé par Resend. Dans les variables d'environnement du service Render, configure :
-
-- `RESEND_API_KEY` : clé API Resend.
-- `EMAIL_FROM` : expéditeur vérifié dans Resend, par exemple `Lunaria <noreply@ton-domaine.fr>`.
-- `EMAIL_CODE_SECRET` : secret aléatoire long réservé au hachage des codes (si absent, `SECRET` est utilisé).
-
-Sans ces variables, l'inscription indique que l'envoi email n'est pas configuré. Le compte owner existant continue de se connecter normalement sans email. Les administrateurs sont créés depuis le compte owner.
-
-Les codes expirent après 10 minutes, sont limités à cinq essais et une nouvelle demande est espacée d'au moins une minute. Les images de profil et bannières sont redimensionnées dans le navigateur avant leur stockage.
+GitHub Actions vérifie la syntaxe JavaScript et exécute un test de régression qui ferme puis rouvre une base SQLite temporaire pour vérifier la persistance des comptes, sessions et scripts, ainsi que l'intégrité de la base. Ces tests n'accèdent pas aux données de production. Le endpoint /health confirme que le processus web répond ; il ne remplace pas un test complet des connexions Discord ou des actions utilisateur.
 
 ## Packs de scripts regroupés
 
