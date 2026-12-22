@@ -14,6 +14,7 @@ Application web Lunaria : comptes, profils, amis, messages privés, scripts de c
 - SECRET : secret long et aléatoire utilisé pour chiffrer les jetons des bots. À définir avant le premier démarrage et à conserver identique entre les redémarrages.
 - OWNER_PASSWORD : mot de passe initial du compte owner. Il n’est utilisé que lors de la création initiale ; le modifier ensuite dans Render ne réinitialise pas le mot de passe existant.
 - DB_PATH : chemin absolu vers la base SQLite sur le disque persistant, par exemple /var/data/lunaria.db.
+- GITHUB_TOKEN (facultatif) : jeton GitHub limité à la lecture des dépôts nécessaires. Il augmente la limite de requêtes et permet l’accès aux dépôts privés autorisés. Ne le publie jamais dans le code ou dans le chat.
 
 ### Disque persistant
 

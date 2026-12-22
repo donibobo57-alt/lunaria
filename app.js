@@ -231,7 +231,7 @@ async function removeBot(slot) {
 }
 let editingCustomScriptId=null;
 function customScriptTemplate() {
-  return 'module.exports = {\n  "commands": [\n    { "name": "ping", "description": "Vérifie que le bot répond", "prefix": "!", "reply": "Pong !" },\n    { "name": "salut", "description": "Salue les membres", "prefix": "?", "reply": "Salut ! Bienvenue sur le serveur." }\n  ]\n};';
+  return 'module.exports = {\n  "commands": [\n    { "name": "ping", "description": "Vérifie que le bot répond", "prefix": "slash", "reply": "Pong !" },\n    { "name": "salut", "description": "Salue les membres", "prefix": "slash", "reply": "Salut ! Bienvenue sur le serveur." }\n  ]\n};';
 }
 async function showCustomBotScripts(slot,terminal='') {
   editingCustomScriptId=null;
@@ -264,7 +264,7 @@ function updateSlashCommandPreview() {
     const name=raw.replace(/^\/+/, '').toLowerCase();
     if(!name) continue;
     const prefixMatch=source.slice(Math.max(0,match.index-180),match.index+260).match(/(?:["']?prefix["']?)\s*:\s*["'](slash|!|\?|none)["']/);
-    const prefix=prefixMatch?.[1]||(slash?'slash':'!');
+    const prefix=prefixMatch?.[1]||'slash';
     const display=prefix==='slash'?'/'+name:prefix==='none'?name:prefix+name;
     if(!commands.includes(display)) commands.push(display);
   }
@@ -319,8 +319,9 @@ async function toggleBotScript(slot,id,installed) {
 }
 
 let githubRepoState = null;
+let githubSelectedFile = null;
 async function githubPage() {
-  $('view').innerHTML = `<section><h2>Dépôts GitHub</h2><p>Explore les dépôts publics et consulte leurs fichiers. Les dépôts privés nécessiteront une connexion GitHub sécurisée dans une prochaine étape.</p><label>URL ou nom du dépôt<input id="ghRepo" placeholder="ex. octocat/Hello-World"></label><button onclick="openGithubRepo()">Ouvrir le dépôt</button></section><div id="githubBrowser"></div><div class="github-import-panel"><label>Associer au bot<select id="githubTargetBot"><option value="1">Bot 1</option><option value="2">Bot 2</option><option value="3">Bot 3</option></select></label><button onclick="importGithubCommands()">Importer comme commandes slash</button><p>Importe uniquement les fichiers JavaScript/JSON contenant des commandes Lunaria déclaratives. Le code arbitraire du dépôt n’est jamais exécuté.</p></div>`;
+  $('view').innerHTML = `<section><h2>Dépôts GitHub</h2><p>Explore les dépôts publics. Les dépôts privés sont accessibles si GITHUB_TOKEN est configuré sur le serveur avec les droits de lecture.</p><label>URL ou nom du dépôt<input id="ghRepo" placeholder="ex. octocat/Hello-World"></label><button onclick="openGithubRepo()">Ouvrir le dépôt</button></section><div id="githubBrowser"></div><div class="github-import-panel"><label>Associer au bot<select id="githubTargetBot"><option value="1">Bot 1</option><option value="2">Bot 2</option><option value="3">Bot 3</option></select></label><button onclick="importGithubCommands()">Importer comme commandes slash</button><p>Importe les commandes compatibles trouvées dans les fichiers JavaScript/JSON. Les fichiers sources restent en lecture seule : Lunaria ne clone pas le dépôt complet et n’exécute pas de code arbitraire.</p></div>`;
 }
 async function openGithubRepo(path = '') {
   const input=$('ghRepo');
@@ -346,7 +347,22 @@ async function readGithubFile(path) {
   const {owner,name,branch}=githubRepoState;
   const file=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/read?ref='+encodeURIComponent(branch)+'&path='+encodeURIComponent(path));
   const target=$('githubFilePreview');
-  if(target) target.innerHTML='<h3>'+esc(file.path)+'</h3><pre>'+esc(file.content)+'</pre><p>Lecture seule : le code importé n’est jamais exécuté par Lunaria. Utilise « Importer comme commandes slash » pour convertir les fichiers compatibles.</p>';
+  if(target) {
+    const canUse=/\.(?:js|json)$/i.test(file.name);
+    githubSelectedFile=file;
+    target.innerHTML='<h3>'+esc(file.path)+'</h3><pre>'+esc(file.content)+'</pre><p>Le code reste en lecture seule tant que tu ne le copies pas dans ton éditeur. Lunaria ne l’exécute pas automatiquement.</p>'+(canUse?'<button onclick="useGithubFileInScript()">Copier ce fichier dans l’éditeur de script</button>':'');
+  }
+}
+async function useGithubFileInScript() {
+  if(!githubSelectedFile) return say('Sélectionne d’abord un fichier GitHub.');
+  const slot=Number($('githubTargetBot')?.value||1);
+  const file=githubSelectedFile;
+  await showCustomBotScripts(slot);
+  $('customScriptName').value=('GitHub · '+file.name).slice(0,60);
+  $('customJsCode').value=file.content;
+  updateSlashCommandPreview();
+  $('customJsCode').scrollIntoView({behavior:'smooth',block:'center'});
+  say('Fichier copié dans l’éditeur. Vérifie son format avant de l’enregistrer.');
 }
 
 function field(id, label, value, type = 'text') {
