@@ -2,6 +2,14 @@
 const crypto = require('crypto');
 const vm = require('vm');
 const { Client, GatewayIntentBits: I } = require('discord.js');
+const { Readable } = require('node:stream');
+const net = require('node:net');
+const {
+  AudioPlayerStatus, VoiceConnectionStatus, NoSubscriberBehavior,
+  createAudioPlayer, createAudioResource, joinVoiceChannel, entersState
+} = require('@discordjs/voice');
+const ffmpegPath = require('ffmpeg-static');
+if (ffmpegPath && !process.env.FFMPEG_PATH) process.env.FFMPEG_PATH = ffmpegPath;
 const { db } = require('./db');
 
 if (!process.env.SECRET) throw new Error('Définis SECRET sur le serveur');
@@ -10,6 +18,7 @@ const bots = new Map();
 const connectedAt = new Map();
 const joinWindows = new Map();
 const raidAlertAt = new Map();
+const voiceSessions = new Map();
 const botKey = (userId, slot) => userId + ':' + slot;
 function encrypt(text) {
   const iv = crypto.randomBytes(12);
@@ -79,6 +88,13 @@ function validateScriptSize(config, user, visibility='private') {
 }
 function stop(userId, slot) {
   const key = botKey(userId, slot);
+  const voicePrefix=key+':';
+  for (const [voiceKey, session] of voiceSessions) {
+    if (voiceKey.startsWith(voicePrefix)) {
+      try { session.player.stop(true); session.connection.destroy(); } catch {}
+      voiceSessions.delete(voiceKey);
+    }
+  }
   bots.get(key)?.destroy();
   bots.delete(key);
   connectedAt.delete(key);
@@ -98,15 +114,98 @@ async function start(userId, slot, encrypted) {
     try {
       const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json).filter(c=>c.prefix==='slash');}catch{return [];}});
       const installed=db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot).flatMap(row=>{try{return clean(JSON.parse(row.content)).commands;}catch{return [];}});
-      const unique=new Map(); for(const command of [...custom,...installed]) if(command.name&&!unique.has(command.name)) unique.set(command.name,command);
-      await client.application.commands.set([...unique.values()].slice(0,100).map(command=>({name:command.name,description:String(command.description||('Commande '+command.name)).slice(0,100).trim()||('Commande '+command.name),type:1})));
-      console.log('[Lunaria] '+unique.size+' commande(s) slash synchronisée(s) pour '+client.user.tag+' ('+userId+':'+slot+').');
+      const voiceCommand={name:'voice',description:'Rejoindre un salon et diffuser un audio',type:1,options:[
+        {type:1,name:'join',description:'Rejoindre ton salon vocal'},
+        {type:1,name:'leave',description:'Quitter le salon vocal'},
+        {type:1,name:'play',description:'Lire une pièce audio jointe ou un lien direct',options:[
+          {type:11,name:'audio',description:'Fichier audio à diffuser',required:false},
+          {type:3,name:'url',description:'Lien HTTPS direct vers un fichier ou flux audio',required:false}
+        ]},
+        {type:1,name:'pause',description:'Mettre la lecture en pause'},
+        {type:1,name:'resume',description:'Reprendre la lecture'},
+        {type:1,name:'stop',description:'Arrêter la lecture'}
+      ]};
+      const unique=new Map(); unique.set('voice',voiceCommand);
+      for(const command of [...custom,...installed]) if(command.name && command.name!=='voice' && !unique.has(command.name)) unique.set(command.name,command);
+      const payload=[...unique.values()].slice(0,100).map(command=>command.options?command:{name:command.name,description:String(command.description||('Commande '+command.name)).slice(0,100).trim()||('Commande '+command.name),type:1});
+      await client.application.commands.set(payload);
+      console.log('[Lunaria] '+payload.length+' commande(s) slash synchronisée(s), dont /voice, pour '+client.user.tag+' ('+userId+':'+slot+').');
     } catch(error) { console.error('[Lunaria] Synchronisation des commandes slash impossible pour '+userId+':'+slot+':',error.message); }
   }
   client.once('ready', () => { markConnected(); syncSlashCommands(); });
+  async function handleVoiceCommand(interaction) {
+    const action=interaction.options.getSubcommand();
+    const sessionKey=botKey(userId,slot)+':'+interaction.guildId;
+    const existing=voiceSessions.get(sessionKey);
+    const member=await interaction.guild.members.fetch(interaction.user.id).catch(()=>null);
+    const userChannel=member?.voice?.channel;
+    if(action==='join' || action==='play') {
+      if(!userChannel) return interaction.reply({content:'Rejoins d’abord un salon vocal.',ephemeral:true});
+      const botMember=interaction.guild.members.me || await interaction.guild.members.fetch(client.user.id).catch(()=>null);
+      const permissions=userChannel.permissionsFor(botMember);
+      if(!permissions?.has(['Connect','Speak','ViewChannel'])) return interaction.reply({content:'Le bot doit avoir les permissions Voir le salon, Se connecter et Parler.',ephemeral:true});
+      let session=existing;
+      if(!session || session.connection.state.status===VoiceConnectionStatus.Destroyed || session.connection.joinConfig.channelId!==userChannel.id) {
+        if(session) { try { session.player.stop(true); session.connection.destroy(); } catch {} }
+        const connection=joinVoiceChannel({channelId:userChannel.id,guildId:interaction.guildId,adapterCreator:interaction.guild.voiceAdapterCreator,selfDeaf:true});
+        await entersState(connection,VoiceConnectionStatus.Ready,15000);
+        const player=createAudioPlayer({behaviors:{noSubscriber:NoSubscriberBehavior.Stop}});
+        connection.subscribe(player);
+        session={connection,player,channelId:userChannel.id};
+        voiceSessions.set(sessionKey,session);
+        player.on('error',error=>console.error('[Lunaria] Erreur de lecture vocale:',error.message));
+        connection.on(VoiceConnectionStatus.Destroyed,()=>{if(voiceSessions.get(sessionKey)===session)voiceSessions.delete(sessionKey);});
+      }
+      if(action==='join') return interaction.reply({content:'Connecté au salon vocal **'+userChannel.name+'**.'});
+      const attachment=interaction.options.getAttachment('audio');
+      const rawUrl=interaction.options.getString('url');
+      if(Boolean(attachment)===Boolean(rawUrl)) return interaction.reply({content:'Fournis exactement un fichier audio OU un lien HTTPS direct.',ephemeral:true});
+      const sourceUrl=attachment?.url||rawUrl;
+      let parsed;
+      try { parsed=new URL(sourceUrl); } catch { return interaction.reply({content:'Lien audio invalide.',ephemeral:true}); }
+      if(parsed.protocol!=='https:' || parsed.username || parsed.password || parsed.port || parsed.hostname==='localhost' || parsed.hostname.endsWith('.local') || net.isIP(parsed.hostname)) {
+        return interaction.reply({content:'Seuls les liens HTTPS publics sans identifiant intégré sont acceptés.',ephemeral:true});
+      }
+      await interaction.deferReply();
+      const response=await fetch(parsed.href,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{'User-Agent':'Lunaria-Discord-Audio/1.0'}});
+      if(!response.ok) throw new Error('La source audio répond avec le statut HTTP '+response.status+'.');
+      const contentType=String(response.headers.get('content-type')||'').toLowerCase();
+      const length=Number(response.headers.get('content-length')||0);
+      const maxBytes=20*1024*1024;
+      if(length>maxBytes) throw new Error('Le fichier dépasse la limite de 20 Mo.');
+      if(!(contentType.startsWith('audio/') || contentType==='application/octet-stream' || /\.(mp3|wav|ogg|opus|webm|m4a|aac|flac)(?:$|\?)/i.test(parsed.pathname))) {
+        throw new Error('Le lien ne semble pas pointer vers un fichier audio direct.');
+      }
+      const bytes=Buffer.from(await response.arrayBuffer());
+      if(!bytes.length || bytes.length>maxBytes) throw new Error('Fichier audio vide ou supérieur à 20 Mo.');
+      const resource=createAudioResource(Readable.from([bytes]));
+      session.player.play(resource);
+      await interaction.editReply('Lecture lancée dans **'+userChannel.name+'**. Utilise /voice pause, /voice resume ou /voice stop pour la contrôler.');
+      return;
+    }
+    if(!existing) return interaction.reply({content:'Le bot n’est connecté à aucun salon vocal.',ephemeral:true});
+    if(!member?.voice?.channelId || member.voice.channelId!==existing.channelId) return interaction.reply({content:'Tu dois être dans le même salon vocal que le bot pour le contrôler.',ephemeral:true});
+    if(action==='leave') {
+      existing.player.stop(true); existing.connection.destroy(); voiceSessions.delete(sessionKey);
+      return interaction.reply({content:'Le bot a quitté le salon vocal.'});
+    }
+    if(action==='pause') {
+      if(!existing.player.pause()) return interaction.reply({content:'Aucune lecture en cours.',ephemeral:true});
+      return interaction.reply({content:'Lecture mise en pause.'});
+    }
+    if(action==='resume') {
+      if(!existing.player.unpause()) return interaction.reply({content:'Aucune lecture en pause.',ephemeral:true});
+      return interaction.reply({content:'Lecture reprise.'});
+    }
+    if(action==='stop') {
+      existing.player.stop(true);
+      return interaction.reply({content:'Lecture arrêtée.'});
+    }
+  }
   client.on('interactionCreate', async interaction => {
     if(!interaction.isChatInputCommand()) return;
     try {
+      if(interaction.commandName==='voice') return await handleVoiceCommand(interaction);
       const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json).filter(c=>c.prefix==='slash');}catch{return [];}});
       const installed=db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot).flatMap(row=>{try{return clean(JSON.parse(row.content)).commands;}catch{return [];}});
       const command=[...custom,...installed].find(item=>item.name===interaction.commandName);
