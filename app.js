@@ -320,6 +320,7 @@ async function toggleBotScript(slot,id,installed) {
 let githubRepoState = null;
 let githubOpenFile = null;
 let githubMonacoEditor = null;
+function disposeGithubEditor(){if(githubMonacoEditor){githubMonacoEditor.dispose();githubMonacoEditor=null;}}
 async function githubPage() {
   $('view').innerHTML = `<section><h2>Espace GitHub</h2><p>Connecte ton compte GitHub pour ouvrir tes dépôts privés ou publics, modifier les fichiers et enregistrer chaque changement sous forme de commit.</p><div id="githubConnection"><p>Vérification de la connexion…</p></div><label>URL ou nom du dépôt<input id="ghRepo" placeholder="proprietaire/nom-du-depot"></label><button onclick="openGithubRepo()">Ouvrir le projet</button></section><div id="githubBrowser"></div>`;
   try { const state=await api('/github/connection'); renderGithubConnection(state); } catch(error) { const n=$('githubConnection'); if(n)n.textContent=error.message; }
@@ -340,6 +341,7 @@ async function disconnectGithub() {
   await api('/github/connection',null,'DELETE'); githubRepoState=null; githubOpenFile=null; await githubPage(); say('GitHub déconnecté.');
 }
 async function openGithubRepo(path = '', branchOverride = '') {
+  disposeGithubEditor();
   const input=$('ghRepo');
   const raw=input ? input.value.trim() : (githubRepoState ? githubRepoState.fullName : '');
   const match=raw.match(/(?:github\.com\/)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i);
@@ -351,7 +353,7 @@ async function openGithubRepo(path = '', branchOverride = '') {
     const [listing,branchData]=await Promise.all([api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/files?ref='+encodeURIComponent(selectedBranch)+'&path='+encodeURIComponent(path)),api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/branches')]);
     githubRepoState={fullName:meta.name,owner,name,branch:selectedBranch,defaultBranch:meta.defaultBranch,path,private:meta.private};
     const crumbs=path ? path.split('/') : [];
-    const crumbButtons=crumbs.map((part,i)=>{const target=encodeURIComponent(crumbs.slice(0,i+1).join('/'));return `<button class="ghost" onclick="openGithubRepo(decodeURIComponent('${target}'),'${encodeURIComponent(selectedBranch)}')">${esc(part)}</button>`;}).join('');
+    const crumbButtons=crumbs.map((part,i)=>{const target=encodeURIComponent(crumbs.slice(0,i+1).join('/'));return `<button class="ghost" onclick="openGithubRepo(decodeURIComponent('${target}'))">${esc(part)}</button>`;}).join('');
     $('githubBrowser').innerHTML=`<section><div class="github-project-head"><div><h3>${esc(meta.name)}</h3><p>${esc(meta.description)}<br>Branche : <select id="githubBranchSelect" onchange="switchGithubBranch(this.value)">${branchData.branches.map(b=>'<option value="'+esc(b.name)+'" '+(b.name===selectedBranch?'selected':'')+'>'+esc(b.name)+'</option>').join('')}</select> · ${meta.private?'Dépôt privé':'Dépôt public'} · ⭐ ${meta.stars}</p></div><a href="${esc(meta.htmlUrl)}" target="_blank" rel="noopener">GitHub ↗</a></div><div class="github-toolbar"><button class="ghost" onclick="openGithubRepo('')">Racine</button>${crumbButtons}<button onclick="createGithubFile()">+ Nouveau fichier</button><button class="ghost" onclick="createGithubBranch()">Nouvelle branche</button><button class="ghost" onclick="openGithubHistory()">Commits</button><button class="ghost" onclick="openGithubPullRequests()">Pull requests</button></div><div class="github-workspace"><aside class="github-tree">${listing.items.map(item=>{const safe=encodeURIComponent(item.path).replace(/'/g,'%27');return '<button class="github-tree-item" onclick="'+(item.type==='dir'?"openGithubRepo(decodeURIComponent('"+safe+"'))":"readGithubFile(decodeURIComponent('"+safe+"'))")+'">'+(item.type==='dir'?'📁 ':'📄 ')+esc(item.name)+'</button>';}).join('')||'<p>Dossier vide.</p>'}</aside><div class="github-editor" id="githubFilePreview"><p>Sélectionne un fichier ou crée-en un.</p></div></div></section>`;
   } catch(error) { say(error.message); }
 }
@@ -373,7 +375,7 @@ function mountGithubEditor(value,filePath) {
   if(typeof require!=='function'||!$('githubEditorMount'))return;
   const ext=(String(filePath).split('.').pop()||'').toLowerCase();
   const languageByExtension={js:'javascript',mjs:'javascript',cjs:'javascript',jsx:'javascript',ts:'typescript',tsx:'typescript',py:'python',java:'java',c:'c',h:'cpp',cpp:'cpp',cc:'cpp',cs:'csharp',go:'go',rs:'rust',php:'php',rb:'ruby',html:'html',htm:'html',css:'css',scss:'scss',less:'less',json:'json',jsonc:'json',yaml:'yaml',yml:'yaml',md:'markdown',markdown:'markdown',sql:'sql',sh:'shell',bash:'shell',zsh:'shell',ps1:'powershell',xml:'xml',svg:'xml',kt:'kotlin',kts:'kotlin',swift:'swift',dart:'dart',lua:'lua',pl:'perl',r:'r',dockerfile:'dockerfile',ini:'ini',toml:'ini',vue:'html',svelte:'html'};
-  const language=languageByExtension[ext]||'plaintext';
+  const language=languageByExtension[ext]||(monaco.languages.getLanguages().find(item=>item.extensions?.includes('.'+ext))?.id)||'plaintext';
   try { require.config({paths:{vs:'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs'}}); require(['vs/editor/editor.main'],()=>{
     const mount=$('githubEditorMount'); if(!mount)return;
     const old=$('githubEditorCode'); if(old)old.remove();
@@ -426,6 +428,7 @@ async function createGithubBranch() {
 }
 async function openGithubHistory() {
   if(!githubRepoState)return;
+  disposeGithubEditor();
   try {
     const data=await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/commits?branch='+encodeURIComponent(githubRepoState.branch));
     const target=$('githubFilePreview'); if(!target)return;
@@ -434,6 +437,7 @@ async function openGithubHistory() {
 }
 async function openGithubPullRequests() {
   if(!githubRepoState)return;
+  disposeGithubEditor();
   try {
     const data=await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/pulls');
     const target=$('githubFilePreview'); if(!target)return;
@@ -447,7 +451,7 @@ async function createGithubPullRequest() {
   const body=prompt('Description (facultatif) :')||'';
   try {
     const result=await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/pulls',{title,body,head:githubRepoState.branch,base:githubRepoState.defaultBranch});
-    say('Pull request #'+result.number+' créée.'); window.open(result.url,'_blank','noopener');
+    say('Pull request #'+result.number+' créée : '+result.url); await openGithubPullRequests();
   } catch(error) { say(error.message); }
 }
 
