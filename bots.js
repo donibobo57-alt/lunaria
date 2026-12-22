@@ -2,6 +2,15 @@
 const crypto = require('crypto');
 const vm = require('vm');
 const { Client, GatewayIntentBits: I } = require('discord.js');
+const { Readable } = require('node:stream');
+const net = require('node:net');
+const dns = require('node:dns').promises;
+const {
+  VoiceConnectionStatus, NoSubscriberBehavior,
+  createAudioPlayer, createAudioResource, joinVoiceChannel, entersState
+} = require('@discordjs/voice');
+const ffmpegPath = require('ffmpeg-static');
+if (ffmpegPath && !process.env.FFMPEG_PATH) process.env.FFMPEG_PATH = ffmpegPath;
 const { db } = require('./db');
 
 if (!process.env.SECRET) throw new Error('Définis SECRET sur le serveur');
@@ -10,6 +19,7 @@ const bots = new Map();
 const connectedAt = new Map();
 const joinWindows = new Map();
 const raidAlertAt = new Map();
+const voiceSessions = new Map();
 const botKey = (userId, slot) => userId + ':' + slot;
 function encrypt(text) {
   const iv = crypto.randomBytes(12);
@@ -79,6 +89,13 @@ function validateScriptSize(config, user, visibility='private') {
 }
 function stop(userId, slot) {
   const key = botKey(userId, slot);
+  const voicePrefix=key+':';
+  for (const [voiceKey, session] of voiceSessions) {
+    if (voiceKey.startsWith(voicePrefix)) {
+      try { session.player.stop(true); session.connection.destroy(); } catch {}
+      voiceSessions.delete(voiceKey);
+    }
+  }
   bots.get(key)?.destroy();
   bots.delete(key);
   connectedAt.delete(key);
@@ -98,15 +115,206 @@ async function start(userId, slot, encrypted) {
     try {
       const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json).filter(c=>c.prefix==='slash');}catch{return [];}});
       const installed=db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot).flatMap(row=>{try{return clean(JSON.parse(row.content)).commands;}catch{return [];}});
-      const unique=new Map(); for(const command of [...custom,...installed]) if(command.name&&!unique.has(command.name)) unique.set(command.name,command);
-      await client.application.commands.set([...unique.values()].slice(0,100).map(command=>({name:command.name,description:String(command.description||('Commande '+command.name)).slice(0,100).trim()||('Commande '+command.name),type:1})));
-      console.log('[Lunaria] '+unique.size+' commande(s) slash synchronisée(s) pour '+client.user.tag+' ('+userId+':'+slot+').');
+      const voiceCommand={name:'voice',description:'Rejoindre un salon et diffuser un audio',type:1,options:[
+        {type:1,name:'join',description:'Rejoindre ton salon vocal'},
+        {type:1,name:'leave',description:'Quitter le salon vocal'},
+        {type:1,name:'play',description:'Lire une pièce audio jointe ou un lien direct',options:[
+          {type:11,name:'audio',description:'Fichier audio à diffuser',required:false},
+          {type:3,name:'url',description:'Lien HTTPS direct vers un fichier ou flux audio',required:false}
+        ]},
+        {type:1,name:'pause',description:'Mettre la lecture en pause'},
+        {type:1,name:'resume',description:'Reprendre la lecture'},
+        {type:1,name:'stop',description:'Arrêter la lecture'}
+      ]};
+      const moderationCommand={name:'mod',description:'Actions de modération avec contrôle des permissions',type:1,options:[
+        {type:1,name:'ban',description:'Bannir un membre',options:[{type:6,name:'member',description:'Membre à bannir',required:true},{type:3,name:'reason',description:'Raison',required:false},{type:4,name:'delete_days',description:'Jours de messages à supprimer (0 à 7)',required:false,min_value:0,max_value:7}]},
+        {type:1,name:'kick',description:'Expulser un membre',options:[{type:6,name:'member',description:'Membre à expulser',required:true},{type:3,name:'reason',description:'Raison',required:false}]},
+        {type:1,name:'timeout',description:'Mettre un membre en pause',options:[{type:6,name:'member',description:'Membre concerné',required:true},{type:4,name:'minutes',description:'Durée en minutes (1 à 40320)',required:true,min_value:1,max_value:40320},{type:3,name:'reason',description:'Raison',required:false}]},
+        {type:1,name:'untimeout',description:'Retirer une mise en pause',options:[{type:6,name:'member',description:'Membre concerné',required:true},{type:3,name:'reason',description:'Raison',required:false}]},
+        {type:1,name:'warn',description:'Envoyer un avertissement privé',options:[{type:6,name:'member',description:'Membre concerné',required:true},{type:3,name:'reason',description:'Raison',required:true}]},
+        {type:1,name:'purge',description:'Supprimer des messages récents',options:[{type:4,name:'amount',description:'Nombre de messages (1 à 100)',required:true,min_value:1,max_value:100}]},
+        {type:1,name:'lock',description:'Bloquer les nouveaux messages dans ce salon'},
+        {type:1,name:'unlock',description:'Réautoriser les messages dans ce salon'},
+        {type:1,name:'slowmode',description:'Régler le mode lent',options:[{type:4,name:'seconds',description:'Secondes (0 à 21600)',required:true,min_value:0,max_value:21600}]},
+        {type:1,name:'role_add',description:'Ajouter un rôle à un membre',options:[{type:6,name:'member',description:'Membre',required:true},{type:8,name:'role',description:'Rôle',required:true}]},
+        {type:1,name:'role_remove',description:'Retirer un rôle à un membre',options:[{type:6,name:'member',description:'Membre',required:true},{type:8,name:'role',description:'Rôle',required:true}]}
+      ]};
+      const unique=new Map(); unique.set('voice',voiceCommand); unique.set('mod',moderationCommand);
+      for(const command of [...custom,...installed]) if(command.name && command.name!=='voice' && command.name!=='mod' && !unique.has(command.name)) unique.set(command.name,command);
+      const payload=[...unique.values()].slice(0,100).map(command=>command.options?command:{name:command.name,description:String(command.description||('Commande '+command.name)).slice(0,100).trim()||('Commande '+command.name),type:1});
+      await client.application.commands.set(payload);
+      console.log('[Lunaria] '+payload.length+' commande(s) slash synchronisée(s), dont /voice, pour '+client.user.tag+' ('+userId+':'+slot+').');
     } catch(error) { console.error('[Lunaria] Synchronisation des commandes slash impossible pour '+userId+':'+slot+':',error.message); }
   }
   client.once('ready', () => { markConnected(); syncSlashCommands(); });
+  async function handleVoiceCommand(interaction) {
+    const action=interaction.options.getSubcommand();
+    const sessionKey=botKey(userId,slot)+':'+interaction.guildId;
+    const existing=voiceSessions.get(sessionKey);
+    const member=await interaction.guild.members.fetch(interaction.user.id).catch(()=>null);
+    const userChannel=member?.voice?.channel;
+    if(action==='join' || action==='play') {
+      if(!userChannel) return interaction.reply({content:'Rejoins d’abord un salon vocal.',ephemeral:true});
+      const botMember=interaction.guild.members.me || await interaction.guild.members.fetch(client.user.id).catch(()=>null);
+      const permissions=userChannel.permissionsFor(botMember);
+      if(!permissions?.has(['Connect','Speak','ViewChannel'])) return interaction.reply({content:'Le bot doit avoir les permissions Voir le salon, Se connecter et Parler.',ephemeral:true});
+      let session=existing;
+      if(!session || session.connection.state.status===VoiceConnectionStatus.Destroyed || session.connection.joinConfig.channelId!==userChannel.id) {
+        if(session) { try { session.player.stop(true); session.connection.destroy(); } catch {} }
+        const connection=joinVoiceChannel({channelId:userChannel.id,guildId:interaction.guildId,adapterCreator:interaction.guild.voiceAdapterCreator,selfDeaf:true});
+        await entersState(connection,VoiceConnectionStatus.Ready,15000);
+        const player=createAudioPlayer({behaviors:{noSubscriber:NoSubscriberBehavior.Stop}});
+        connection.subscribe(player);
+        session={connection,player,channelId:userChannel.id};
+        voiceSessions.set(sessionKey,session);
+        player.on('error',error=>console.error('[Lunaria] Erreur de lecture vocale:',error.message));
+        connection.on(VoiceConnectionStatus.Destroyed,()=>{if(voiceSessions.get(sessionKey)===session)voiceSessions.delete(sessionKey);});
+      }
+      if(action==='join') return interaction.reply({content:'Connecté au salon vocal **'+userChannel.name+'**.'});
+      const attachment=interaction.options.getAttachment('audio');
+      const rawUrl=interaction.options.getString('url');
+      if(Boolean(attachment)===Boolean(rawUrl)) return interaction.reply({content:'Fournis exactement un fichier audio OU un lien HTTPS direct.',ephemeral:true});
+      const sourceUrl=attachment?.url||rawUrl;
+      let parsed;
+      try { parsed=new URL(sourceUrl); } catch { return interaction.reply({content:'Lien audio invalide.',ephemeral:true}); }
+      if(parsed.protocol!=='https:' || parsed.username || parsed.password || parsed.port || parsed.hostname==='localhost' || parsed.hostname.endsWith('.local') || net.isIP(parsed.hostname)) {
+        return interaction.reply({content:'Seuls les liens HTTPS publics sans identifiant intégré sont acceptés.',ephemeral:true});
+      }
+      const resolved=await dns.lookup(parsed.hostname,{all:true,verbatim:true});
+      const isPrivateAddress=address=>{
+        if(net.isIP(address)===4) {
+          const o=address.split('.').map(Number);
+          return o[0]===0 || o[0]===10 || o[0]===127 || (o[0]===169&&o[1]===254) ||
+            (o[0]===172&&o[1]>=16&&o[1]<=31) || (o[0]===192&&o[1]===168) ||
+            (o[0]===100&&o[1]>=64&&o[1]<=127) || o[0]>=224;
+        }
+        const ip=address.toLowerCase();
+        if(ip.startsWith('::ffff:')) return isPrivateAddress(ip.slice(7));
+        return ip==='::' || ip==='::1' || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe8') || ip.startsWith('fe9') || ip.startsWith('fea') || ip.startsWith('feb');
+      };
+      if(!resolved.length || resolved.some(entry=>isPrivateAddress(entry.address))) {
+        return interaction.reply({content:'Cette adresse ne peut pas être utilisée comme source audio publique.',ephemeral:true});
+      }
+      await interaction.deferReply();
+      const response=await fetch(parsed.href,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{'User-Agent':'Lunaria-Discord-Audio/1.0'}});
+      if(!response.ok) throw new Error('La source audio répond avec le statut HTTP '+response.status+'.');
+      const contentType=String(response.headers.get('content-type')||'').toLowerCase();
+      const length=Number(response.headers.get('content-length')||0);
+      const maxBytes=20*1024*1024;
+      if(length>maxBytes) throw new Error('Le fichier dépasse la limite de 20 Mo.');
+      if(!(contentType.startsWith('audio/') || contentType==='application/octet-stream' || /\.(mp3|wav|ogg|opus|webm|m4a|aac|flac)(?:$|\?)/i.test(parsed.pathname))) {
+        throw new Error('Le lien ne semble pas pointer vers un fichier audio direct.');
+      }
+      const bytes=Buffer.from(await response.arrayBuffer());
+      if(!bytes.length || bytes.length>maxBytes) throw new Error('Fichier audio vide ou supérieur à 20 Mo.');
+      const resource=createAudioResource(Readable.from([bytes]));
+      session.player.play(resource);
+      await interaction.editReply('Lecture lancée dans **'+userChannel.name+'**. Utilise /voice pause, /voice resume ou /voice stop pour la contrôler.');
+      return;
+    }
+    if(!existing) return interaction.reply({content:'Le bot n’est connecté à aucun salon vocal.',ephemeral:true});
+    if(!member?.voice?.channelId || member.voice.channelId!==existing.channelId) return interaction.reply({content:'Tu dois être dans le même salon vocal que le bot pour le contrôler.',ephemeral:true});
+    if(action==='leave') {
+      existing.player.stop(true); existing.connection.destroy(); voiceSessions.delete(sessionKey);
+      return interaction.reply({content:'Le bot a quitté le salon vocal.'});
+    }
+    if(action==='pause') {
+      if(!existing.player.pause()) return interaction.reply({content:'Aucune lecture en cours.',ephemeral:true});
+      return interaction.reply({content:'Lecture mise en pause.'});
+    }
+    if(action==='resume') {
+      if(!existing.player.unpause()) return interaction.reply({content:'Aucune lecture en pause.',ephemeral:true});
+      return interaction.reply({content:'Lecture reprise.'});
+    }
+    if(action==='stop') {
+      existing.player.stop(true);
+      return interaction.reply({content:'Lecture arrêtée.'});
+    }
+  }
+  async function handleModerationCommand(interaction) {
+    const action=interaction.options.getSubcommand();
+    const reason=String(interaction.options.getString('reason')||'Action de modération Lunaria').slice(0,450);
+    const caller=await interaction.guild.members.fetch(interaction.user.id);
+    const botMember=interaction.guild.members.me || await interaction.guild.members.fetch(client.user.id);
+    const requirePermission=(permission)=>{
+      if(!interaction.memberPermissions?.has(permission)) throw new Error('Tu n’as pas la permission Discord requise : '+permission+'.');
+      if(!botMember.permissions.has(permission)) throw new Error('Le bot n’a pas la permission Discord requise : '+permission+'.');
+    };
+    const getTarget=async()=>{
+      const user=interaction.options.getUser('member',true);
+      const target=await interaction.guild.members.fetch(user.id).catch(()=>null);
+      if(!target) throw new Error('Ce membre n’est plus présent sur le serveur.');
+      if(target.id===interaction.guild.ownerId) throw new Error('Le propriétaire du serveur ne peut pas être modéré.');
+      if(caller.id!==interaction.guild.ownerId && target.roles.highest.comparePositionTo(caller.roles.highest)>=0) throw new Error('La hiérarchie des rôles t’empêche d’agir sur ce membre.');
+      if(target.roles.highest.comparePositionTo(botMember.roles.highest)>=0) throw new Error('La hiérarchie des rôles empêche le bot d’agir sur ce membre.');
+      return target;
+    };
+    if(action==='ban') {
+      requirePermission('BanMembers');
+      const target=await getTarget();
+      if(!target.bannable) throw new Error('Le bot ne peut pas bannir ce membre.');
+      const days=interaction.options.getInteger('delete_days')??0;
+      await target.ban({reason,deleteMessageSeconds:days*86400});
+      return interaction.reply({content:'Membre banni. Raison : '+reason,allowedMentions:{parse:[]}});
+    }
+    if(action==='kick') {
+      requirePermission('KickMembers');
+      const target=await getTarget();
+      if(!target.kickable) throw new Error('Le bot ne peut pas expulser ce membre.');
+      await target.kick(reason);
+      return interaction.reply({content:'Membre expulsé. Raison : '+reason,allowedMentions:{parse:[]}});
+    }
+    if(action==='timeout' || action==='untimeout') {
+      requirePermission('ModerateMembers');
+      const target=await getTarget();
+      if(!target.moderatable) throw new Error('Le bot ne peut pas modifier la mise en pause de ce membre.');
+      const minutes=interaction.options.getInteger('minutes');
+      await target.timeout(action==='timeout'?minutes*60*1000:null,reason);
+      return interaction.reply({content:action==='timeout'?'Membre mis en pause pendant '+minutes+' minute(s).':'Mise en pause retirée.',allowedMentions:{parse:[]}});
+    }
+    if(action==='warn') {
+      requirePermission('ModerateMembers');
+      const target=await getTarget();
+      const warning=String(interaction.options.getString('reason',true)).slice(0,800);
+      await target.send({content:'Avertissement sur **'+interaction.guild.name+'** : '+warning,allowedMentions:{parse:[]}});
+      return interaction.reply({content:'Avertissement envoyé en message privé.',ephemeral:true});
+    }
+    if(action==='purge') {
+      requirePermission('ManageMessages');
+      if(!interaction.channel?.bulkDelete) throw new Error('Cette commande doit être utilisée dans un salon textuel compatible.');
+      const amount=interaction.options.getInteger('amount',true);
+      const deleted=await interaction.channel.bulkDelete(amount,true);
+      return interaction.reply({content:deleted.size+' message(s) récent(s) supprimé(s). Les messages trop anciens ne peuvent pas être supprimés en masse.',ephemeral:true});
+    }
+    if(action==='lock' || action==='unlock') {
+      requirePermission('ManageChannels');
+      const channel=interaction.channel;
+      if(!channel?.permissionOverwrites) throw new Error('Ce salon ne permet pas de modifier les permissions d’écriture.');
+      await channel.permissionOverwrites.edit(interaction.guild.roles.everyone,{SendMessages:action==='lock'?false:null},reason);
+      return interaction.reply({content:action==='lock'?'Salon verrouillé pour les membres @everyone.':'Salon déverrouillé pour les membres @everyone.'});
+    }
+    if(action==='slowmode') {
+      requirePermission('ManageChannels');
+      if(!interaction.channel?.setRateLimitPerUser) throw new Error('Ce salon ne prend pas en charge le mode lent.');
+      const seconds=interaction.options.getInteger('seconds',true);
+      await interaction.channel.setRateLimitPerUser(seconds,reason);
+      return interaction.reply({content:'Mode lent réglé sur '+seconds+' seconde(s).'});
+    }
+    if(action==='role_add' || action==='role_remove') {
+      requirePermission('ManageRoles');
+      const target=await getTarget();
+      const role=interaction.options.getRole('role',true);
+      if(role.id===interaction.guild.id || role.managed || role.comparePositionTo(botMember.roles.highest)>=0) throw new Error('Le bot ne peut pas gérer ce rôle (rôle géré ou hiérarchie trop élevée).');
+      if(caller.id!==interaction.guild.ownerId && role.comparePositionTo(caller.roles.highest)>=0) throw new Error('La hiérarchie des rôles t’empêche de gérer ce rôle.');
+      if(action==='role_add') await target.roles.add(role,reason); else await target.roles.remove(role,reason);
+      return interaction.reply({content:action==='role_add'?'Rôle ajouté.':'Rôle retiré.',allowedMentions:{parse:[]}});
+    }
+  }
   client.on('interactionCreate', async interaction => {
     if(!interaction.isChatInputCommand()) return;
     try {
+      if(interaction.commandName==='voice') return await handleVoiceCommand(interaction);
+      if(interaction.commandName==='mod') return await handleModerationCommand(interaction);
       const custom=db.prepare('SELECT commands_json FROM bot_custom_scripts WHERE user_id=? AND slot=? AND enabled=1').all(userId,slot).flatMap(row=>{try{return JSON.parse(row.commands_json).filter(c=>c.prefix==='slash');}catch{return [];}});
       const installed=db.prepare(`SELECT s.content FROM scripts s JOIN bot_installs i ON i.script_id=s.id WHERE i.user_id=? AND i.slot=? AND s.approved=1 AND s.type='bot'`).all(userId,slot).flatMap(row=>{try{return clean(JSON.parse(row.content)).commands;}catch{return [];}});
       const command=[...custom,...installed].find(item=>item.name===interaction.commandName);
@@ -114,7 +322,8 @@ async function start(userId, slot, encrypted) {
       await interaction.reply({content:String(command.reply||'Commande exécutée.'),allowedMentions:{parse:[]}});
     } catch(error) {
       console.error('[Lunaria] Erreur commande slash '+interaction.commandName+':',error.stack||error.message);
-      if(!interaction.replied&&!interaction.deferred) await interaction.reply({content:'Une erreur est survenue pendant cette commande.',ephemeral:true}).catch(()=>{});
+      if(interaction.deferred) await interaction.editReply('Impossible de terminer la commande : '+String(error.message||'erreur inconnue').slice(0,250)).catch(()=>{});
+      else if(!interaction.replied) await interaction.reply({content:'Une erreur est survenue pendant cette commande.',ephemeral:true}).catch(()=>{});
     }
   });
   client.on('shardReady', markConnected);

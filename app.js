@@ -239,7 +239,21 @@ async function showCustomBotScripts(slot,terminal='') {
   const bot=slots.find(x=>x.slot===slot);
   $('view').innerHTML=`<section><button class="ghost" onclick="show('Bots')">← Mes bots</button><h2>Scripts JavaScript</h2><p>Bot sélectionné : <strong>${esc(bot?.tag||('Emplacement '+slot))}</strong> · ${bot?.online?'Connecté':'Hors ligne'}</p><p>Limite : 10 000 caractères pour un script associé à un bot (usage privé).</p></section>`+
   (list.map(s=>`<section class="custom-script-card"><div class="bot-slot-head"><strong>${esc(s.title)}</strong><span class="badge">${s.commandCount} commandes</span></div><p>${s.charCount} caractères · ${s.enabled?'Activé':'Désactivé'}</p><button onclick="editCustomBotScript(${slot},${s.id})">Modifier</button><button class="ghost" onclick="deleteCustomBotScript(${slot},${s.id})">Supprimer</button></section>`).join('')||'<section>Aucun script JavaScript associé à ce bot.</section>')+
-  `<section><h3 id="customScriptTitle">Créer un script</h3><label>Nom du script<input id="customScriptName" maxlength="60" placeholder="Ex. Commandes de bienvenue"></label><label>Importer un fichier .js ou .json<input id="customScriptFile" type="file" accept=".js,.json,application/json,text/javascript" onchange="loadCustomScriptFile(event)"></label><label>Code JavaScript / JSON<textarea id="customJsCode" rows="13" spellcheck="false" oninput="updateSlashCommandPreview()"></textarea></label><div id="slashCommandPreview" class="custom-terminal" role="status">Aucune commande détectée pour le moment.</div><p>Tu peux coller le code ou importer un fichier. Format accepté : JSON ou module.exports = {"commands":[{"name":"ping","prefix":"slash","reply":"Pong !"}]};. Si le nom commence par /, Lunaria détecte automatiquement le mode slash. Les noms slash suivent les règles Discord : lettres minuscules, chiffres, tirets et tirets bas (pas de @). Le JavaScript arbitraire n’est jamais exécuté sur le serveur partagé.</p><button class="ghost" onclick="checkCustomBotScript(${slot})">Vérifier le code</button><button onclick="saveCustomBotScript(${slot})">Enregistrer et associer au bot</button><div id="customTerminal" class="custom-terminal" role="status">${esc(terminal||'En attente de vérification…')}</div></section>`;
+  `<section><h3 id="customScriptTitle">Créer un script</h3><label>Nom du script<input id="customScriptName" maxlength="60" placeholder="Ex. Commandes de bienvenue"></label><label>Importer un fichier .js ou .json<input id="customScriptFile" type="file" accept=".js,.json,application/json,text/javascript" onchange="loadCustomScriptFile(event)"></label><label>Code JavaScript / JSON<textarea id="customJsCode" rows="13" spellcheck="false" oninput="updateSlashCommandPreview()"></textarea></label><div id="slashCommandPreview" class="custom-terminal" role="status">Aucune commande détectée pour le moment.</div><p>Tu peux coller le code ou importer un fichier. Format accepté : JSON ou module.exports = {"commands":[{"name":"ping","prefix":"slash","reply":"Pong !"}]};. Si le nom commence par /, Lunaria détecte automatiquement le mode slash. Les noms slash suivent les règles Discord : lettres minuscules, chiffres, tirets et tirets bas (pas de @). Le JavaScript arbitraire n’est jamais exécuté sur le serveur partagé.</p><button class="ghost" onclick="checkCustomBotScript(${slot})">Vérifier le code</button><button onclick="saveCustomBotScript(${slot})">Enregistrer et associer au bot</button><div id="customTerminal" class="custom-terminal" role="status">${esc(terminal||'En attente de vérification…')}</div><section class="custom-script-guide">
+  <h3>Guide complet — créer, tester et publier un script</h3>
+  <ol>
+    <li><strong>Créer un fichier :</strong> donne un nom clair au script (par exemple <code>moderation.json</code> ou <code>bienvenue.js</code>). Tu peux aussi importer un fichier existant avec le bouton prévu.</li>
+    <li><strong>Écrire les commandes :</strong> chaque commande déclarative contient un nom, une description, un préfixe et une réponse. Exemple : <code>ping</code> avec le préfixe <code>slash</code> devient <code>/ping</code>. Les préfixes <code>!</code> et <code>?</code> créent des commandes textuelles.</li>
+    <li><strong>Vérifier :</strong> clique sur « Vérifier le code ». Corrige les erreurs affichées avant d’enregistrer. La validation contrôle le format, les noms et les limites.</li>
+    <li><strong>Enregistrer :</strong> clique sur « Enregistrer et associer au bot ». Le script est conservé dans ton compte et associé à l’emplacement de bot sélectionné.</li>
+    <li><strong>Modifier :</strong> utilise « Modifier » sur un script existant, change son contenu, vérifie puis enregistre. Ne supprime pas un script pour le remplacer si tu veux conserver son historique de travail.</li>
+    <li><strong>Publier :</strong> depuis l’espace Scripts, crée un script, choisis sa visibilité privée ou communautaire, renseigne son titre et sa description, puis publie. Une publication communautaire peut nécessiter une validation avant d’être installable par les autres.</li>
+    <li><strong>Installer :</strong> dans la bibliothèque communautaire, choisis le script et clique sur Installer pour le bot voulu. Vérifie ensuite que le bot est en ligne et que ses permissions Discord sont suffisantes.</li>
+    <li><strong>Importer depuis GitHub :</strong> utilise le dépôt, le propriétaire et la branche exacts. Vérifie chaque fichier importé avant de l’associer à un bot ; n’importe jamais de jeton, mot de passe ou clé privée dans un script public.</li>
+  </ol>
+  <p><strong>Important :</strong> pour protéger tous les utilisateurs, Lunaria n’exécute pas de JavaScript arbitraire dans le processus partagé. Les scripts sont des manifestes déclaratifs validés. Une commande personnalisée qui ne contient qu’une réponse envoie un message ; elle n’effectue pas automatiquement une action de modération. Les actions intégrées comme la voix disposent de leurs propres contrôles de permissions.</p>
+  <p><strong>Commande vocale intégrée :</strong> <code>/voice join</code> rejoint ton salon, <code>/voice play</code> accepte une pièce jointe audio ou un lien HTTPS direct vers un audio, puis <code>/voice pause</code>, <code>/voice resume</code>, <code>/voice stop</code> et <code>/voice leave</code> contrôlent la lecture. Le bot doit avoir Voir le salon, Se connecter et Parler. Limite de fichier : 20 Mo. Les pages web vidéo et les liens nécessitant une connexion ne sont pas des sources audio directes.</p>
+</section></section>`;
   $('customJsCode').value=customScriptTemplate();
   updateSlashCommandPreview();
 }
@@ -573,6 +587,24 @@ async function creatorProfile(id) {
 }
 async function rateCreator(id,rating) { await api('/creators/'+id+'/rating',{rating}); say('Note du profil enregistrée.'); await creatorProfile(id); }
 async function rateScript(id,rating,creatorId) { await api('/scripts/'+id+'/rating',{rating}); say('Note du script enregistrée.'); await creatorProfile(creatorId); }
+const scriptEditorTutorial = `<section class="custom-script-guide">
+  <h3>Guide détaillé — de ton fichier à sa publication</h3>
+  <ol>
+    <li><strong>Préparer le fichier :</strong> écris un nom de fichier explicite, puis donne un titre et une description qui expliquent ce que fait le script. Garde une copie locale de ton travail.</li>
+    <li><strong>Importer ou écrire :</strong> tu peux importer un fichier <code>.js</code> ou <code>.json</code>, ou coller le manifeste dans l’éditeur. Le format accepté est un objet JSON, éventuellement précédé de <code>module.exports =</code>.</li>
+    <li><strong>Déclarer une commande :</strong> chaque entrée de <code>commands</code> doit avoir un <code>name</code> et un <code>reply</code>. Ajoute <code>description</code> pour expliquer son usage et <code>prefix</code> avec <code>slash</code>, <code>!</code> ou <code>?</code>. Exemple : <code>{"name":"ping","prefix":"slash","reply":"Pong !"}</code>.</li>
+    <li><strong>Vérifier :</strong> contrôle le format, les noms, les doublons et la taille. Une validation réussie confirme que le manifeste est lisible, pas qu’une commande réalise une action de modération.</li>
+    <li><strong>Enregistrer en privé :</strong> choisis « Pour soi-même · privé » puis crée le script. Il reste dans ton espace et n’est pas proposé à la communauté.</li>
+    <li><strong>Publier :</strong> choisis « Pour la communauté », remplis le titre, la description et la catégorie. Si une validation est nécessaire, le script restera en attente jusqu’à approbation.</li>
+    <li><strong>Mettre à jour :</strong> ouvre ton script avec « Modifier », change le contenu, vérifie-le puis enregistre. Cela met à jour le script existant au lieu de créer une copie inutile.</li>
+    <li><strong>Installer :</strong> depuis la bibliothèque, sélectionne un script approuvé et associe-le à l’emplacement de bot voulu. Le bot doit être connecté et disposer des permissions Discord nécessaires.</li>
+    <li><strong>Importer depuis GitHub :</strong> utilise l’import dédié en indiquant le propriétaire, le dépôt et la branche. Examine les fichiers importés avant de les enregistrer. N’ajoute jamais de jeton Discord, mot de passe ou clé API dans un dépôt public.</li>
+    <li><strong>Déboguer :</strong> si une commande n’apparaît pas, vérifie son préfixe, son nom, la limite de 100 commandes slash par application, les doublons, puis redémarre le bot après avoir enregistré.</li>
+  </ol>
+  <p><strong>Limite de sécurité :</strong> Lunaria n’exécute pas de JavaScript arbitraire dans le processus partagé. Les fichiers sont des manifestes déclaratifs. Une commande personnalisée qui ne contient qu’une réponse envoie du texte ; elle ne bannit pas, ne supprime pas de messages et ne change pas les rôles. Les vraies actions doivent être fournies par des gestionnaires intégrés et protégées par les permissions Discord.</p>
+  <p><strong>Audio vocal :</strong> <code>/voice join</code> rejoint ton salon, <code>/voice play</code> lit une pièce jointe ou un lien HTTPS direct vers un fichier audio (20 Mo maximum), puis <code>/voice pause</code>, <code>/voice resume</code>, <code>/voice stop</code> et <code>/voice leave</code> gèrent la lecture. Le bot a besoin des permissions Voir le salon, Se connecter et Parler. Les liens de pages web ou de vidéos ne sont pas des liens audio directs.</p>
+</section>`; 
+
 async function shop(type) {
   const list=(await api('/scripts')).filter(s=>s.type===type), staff=me.role!=='member';
   const example=type==='protect'?{category:'Sécurité',icon:'🛡️',antiLink:true,antiSpam:true,badWords:[],commands:[]}:{category:'Communauté',icon:'✨',commands:[{name:'salut',description:'Répond au message de bienvenue',question:'Comment souhaites-tu être accueilli ?',reply:'Coucou ! Bienvenue dans la communauté.'}],antiLink:false,antiSpam:false,badWords:[]};
@@ -586,13 +618,26 @@ async function shop(type) {
   </section>`).join('')||'<section>Aucun script pour le moment.</section>')+
   `<section><h2 id="scriptFormTitle">Créer un script</h2><p>Éditeur structuré : les commandes restent des réponses textuelles, le code importé n’est jamais exécuté.</p>
     ${field('title','Titre','')}${field('desc','Description','')}${field('category','Catégorie',type==='protect'?'Sécurité':'Communauté')}${field('scriptIcon','Icône (emoji)','✨')}
-    <label>Script JavaScript Lunaria (.js)<textarea id="code" rows="12" spellcheck="false" placeholder='module.exports = {"commands":[{"name":"salut","reply":"Bienvenue !"}]};' oninput="updateScriptCharacterCount()"></textarea></label>
+    <label>Importer un fichier .js ou .json<input id="scriptFile" type="file" accept=".js,.json,application/json,text/javascript" onchange="loadPublishedScriptFile(event)"></label>
+    <label>Code du script<textarea id="code" rows="12" spellcheck="false" placeholder='module.exports = {"commands":[{"name":"salut","reply":"Bienvenue !"}]};' oninput="updateScriptCharacterCount()"></textarea></label>
     <p>JavaScript Lunaria : syntaxe vérifiée, commandes déclaratives. 100 commandes maximum.</p>
     <label>Publication<select id="visibility" onchange="updateScriptCharacterCount()"><option value="private">Pour soi-même · privé</option><option value="community">Pour la communauté</option></select></label>
     <p id="scriptCharacterCount" class="script-character-count" aria-live="polite">0 / 10 000 caractères</p>
     <button id="scriptSaveButton" onclick="publish('${type}')">Créer le script</button><button class="ghost" onclick="resetScriptEditor('${type}')">Nouveau</button>
+  ${scriptEditorTutorial}
   </section>`;
   updateScriptCharacterCount();
+}
+async function loadPublishedScriptFile(event) {
+  const file=event.target.files?.[0];
+  if(!file) return;
+  if(file.size>150000) { say('Fichier trop volumineux (150 Ko maximum).'); event.target.value=''; return; }
+  try {
+    $('code').value=await file.text();
+    if(!$('title').value.trim()) $('title').value=file.name.replace(/\.(js|json)$/i,'');
+    updateScriptCharacterCount();
+    say('Fichier '+file.name+' chargé. Vérifie-le avant de publier.');
+  } catch { say('Impossible de lire ce fichier.'); }
 }
 function toggleScriptSource() {
   const github=$('scriptSource').value==='github';
