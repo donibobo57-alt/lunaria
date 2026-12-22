@@ -1,0 +1,23 @@
+name: Lunaria static validation
+
+on:
+  pull_request:
+    branches:
+      - main
+      - feature/functional-script-import-slash
+  push:
+    branches:
+      - feature/lunaria-github-workspace
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Check current workspace JavaScript syntax
+        run: |
+          node --check app.js
+          node --check server.js
+          node --check db.js
+          node --check bots.js

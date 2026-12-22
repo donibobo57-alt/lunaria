@@ -170,3 +170,13 @@ CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications(user_id, read
 db.exec(`CREATE TABLE IF NOT EXISTS creator_ratings (id INTEGER PRIMARY KEY, creator_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, rater_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), created_at INTEGER NOT NULL, UNIQUE(creator_id,rater_id), CHECK(creator_id<>rater_id)); CREATE INDEX IF NOT EXISTS creator_ratings_target_idx ON creator_ratings(creator_id); CREATE TABLE IF NOT EXISTS script_ratings (id INTEGER PRIMARY KEY, script_id INTEGER NOT NULL REFERENCES scripts(id) ON DELETE CASCADE, rater_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), created_at INTEGER NOT NULL, UNIQUE(script_id,rater_id)); CREATE INDEX IF NOT EXISTS script_ratings_target_idx ON script_ratings(script_id);`);
 
 db.exec(`CREATE TABLE IF NOT EXISTS bot_custom_scripts (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, slot INTEGER NOT NULL CHECK(slot BETWEEN 1 AND 3), title TEXT NOT NULL, source TEXT NOT NULL, commands_json TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS bot_custom_scripts_owner_idx ON bot_custom_scripts(user_id,slot,enabled);`);
+
+
+// Connexion GitHub par utilisateur : jeton chiffré au repos, jamais renvoyé au navigateur.
+db.exec(`CREATE TABLE IF NOT EXISTS github_connections (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  token_encrypted TEXT NOT NULL,
+  github_login TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+)`);

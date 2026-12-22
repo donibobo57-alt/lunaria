@@ -651,48 +651,143 @@ app.get('/health', (req, res) => {
   });
 });
 
+// Connexion GitHub et opérations sur les fichiers du dépôt.
+const githubCipherKey = crypto.scryptSync(process.env.SECRET || 'lunaria-local-secret', 'lunaria-github-token-v1', 32);
+function encryptGithubToken(token) {
+  const iv=crypto.randomBytes(12), cipher=crypto.createCipheriv('aes-256-gcm',githubCipherKey,iv);
+  const encrypted=Buffer.concat([cipher.update(token,'utf8'),cipher.final()]);
+  return [iv,cipher.getAuthTag(),encrypted].map(v=>v.toString('base64')).join('.');
+}
+function decryptGithubToken(value) {
+  const [iv,tag,data]=String(value||'').split('.').map(v=>Buffer.from(v,'base64'));
+  if(!iv||!tag||!data) throw new Error('Connexion GitHub invalide.');
+  const decipher=crypto.createDecipheriv('aes-256-gcm',githubCipherKey,iv); decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(data),decipher.final()]).toString('utf8');
+}
+
+function githubBranch(value,label='Branche') {
+  const clean=String(value||'').trim();
+  if(!/^[A-Za-z0-9._/-]{1,120}$/.test(clean)||clean.startsWith('/')||clean.endsWith('/')||clean.includes('..')||clean.includes('//')) fail(label+' invalide');
+  return clean;
+}
+
+function githubHeaders(userId) {
+  const row=db.prepare('SELECT token_encrypted FROM github_connections WHERE user_id=?').get(userId);
+  const headers={Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'Lunaria-App'};
+  if(row) headers.Authorization='Bearer '+decryptGithubToken(row.token_encrypted);
+  return headers;
+}
+async function githubRequest(userId, endpoint, options={}) {
+  const response=await fetch('https://api.github.com'+endpoint,{...options,headers:{...githubHeaders(userId),...(options.headers||{})},signal:AbortSignal.timeout(15000)});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok) {
+    const message=response.status===401?'Jeton GitHub invalide ou expiré.':response.status===403?'GitHub a refusé cette opération : vérifie les permissions Contents du jeton et les limites API.':response.status===404?'Dépôt ou fichier introuvable (ou accès insuffisant).':response.status===409?'Conflit Git : recharge le fichier avant de réessayer.':'GitHub indisponible ('+response.status+').';
+    fail(message);
+  }
+  return data;
+}
+route('get','/github/connection',(req,user)=>{
+  const row=db.prepare('SELECT github_login,updated_at FROM github_connections WHERE user_id=?').get(user.id);
+  return {connected:!!row,login:row?.github_login||'',updatedAt:row?.updated_at||null};
+});
+route('post','/github/connection',async(req,user)=>{
+  const token=String(req.body?.token||'').trim();
+  if(!token||token.length>500) fail('Jeton GitHub manquant ou invalide.');
+  const response=await fetch('https://api.github.com/user',{headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'Lunaria-App',Authorization:'Bearer '+token},signal:AbortSignal.timeout(12000)});
+  const profile=await response.json().catch(()=>({}));
+  if(!response.ok||!profile.login) fail('Impossible de vérifier ce jeton GitHub.');
+  const now=Date.now();
+  db.prepare('INSERT INTO github_connections(user_id,token_encrypted,github_login,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET token_encrypted=excluded.token_encrypted,github_login=excluded.github_login,updated_at=excluded.updated_at').run(user.id,encryptGithubToken(token),String(profile.login).slice(0,100),now,now);
+  return {connected:true,login:profile.login,updatedAt:now};
+});
+route('delete','/github/connection',(req,user)=>{db.prepare('DELETE FROM github_connections WHERE user_id=?').run(user.id);return {connected:false};});
+
 // EXPLORATEUR DE DÉPÔTS GITHUB PUBLICS (lecture seule)
 function githubPart(value, label) {
   const clean = String(value || '').trim();
   if (!/^[A-Za-z0-9_.-]{1,100}$/.test(clean) || clean === '.' || clean === '..') fail(label + ' invalide');
   return clean;
 }
-route('get', '/github/:owner/:repo', async (req) => {
+route('get', '/github/:owner/:repo', async (req,user) => {
   const owner = githubPart(req.params.owner, 'Propriétaire');
   const repoName = githubPart(req.params.repo.replace(/\.git$/i, ''), 'Dépôt');
-  const response = await fetch('https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repoName), {
-    headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'Lunaria-App' },
-    signal: AbortSignal.timeout(10000)
-  });
-  if (!response.ok) fail(response.status === 404 ? 'Dépôt public introuvable (ou privé)' : 'GitHub indisponible (' + response.status + ')');
-  const data = await response.json();
+  const data = await githubRequest(user.id,'/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repoName));
   return { name:data.full_name, description:data.description || '', defaultBranch:data.default_branch, htmlUrl:data.html_url, private:data.private, stars:data.stargazers_count, updatedAt:data.updated_at };
 });
-route('get', '/github/:owner/:repo/files', async (req) => {
+route('get', '/github/:owner/:repo/files', async (req,user) => {
   const owner = githubPart(req.params.owner, 'Propriétaire');
   const repoName = githubPart(req.params.repo.replace(/\.git$/i, ''), 'Dépôt');
-  const branch = githubPart(req.query.ref || 'HEAD', 'Branche');
+  const branch = githubBranch(req.query.ref || 'HEAD');
   const pathValue = String(req.query.path || '').replace(/^\/+|\/+$/g, '');
   if (pathValue.split('/').some(part => part === '..')) fail('Chemin invalide');
   const endpoint = 'https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repoName) + '/contents/' + pathValue.split('/').filter(Boolean).map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(branch);
-  const response = await fetch(endpoint, { headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'Lunaria-App'}, signal:AbortSignal.timeout(10000) });
-  if (!response.ok) fail(response.status === 404 ? 'Dossier ou fichier introuvable' : 'GitHub indisponible (' + response.status + ')');
-  const data = await response.json();
+  const data = await githubRequest(user.id,endpoint.replace('https://api.github.com',''));
   const items = Array.isArray(data) ? data : [data];
   return { items:items.map(item=>({name:item.name,path:item.path,type:item.type,size:item.size,htmlUrl:item.html_url,downloadUrl:item.download_url})) };
 });
-route('get', '/github/:owner/:repo/read', async (req) => {
+route('get', '/github/:owner/:repo/read', async (req,user) => {
   const owner = githubPart(req.params.owner, 'Propriétaire');
   const repoName = githubPart(req.params.repo.replace(/\.git$/i, ''), 'Dépôt');
   const filePath = String(req.query.path || '');
   if (!filePath || filePath.length > 500 || filePath.split('/').some(part => !part || part === '..')) fail('Chemin de fichier invalide');
-  const endpoint = 'https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repoName) + '/contents/' + filePath.split('/').map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(githubPart(req.query.ref || 'HEAD', 'Branche'));
-  const response = await fetch(endpoint, { headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'Lunaria-App'}, signal:AbortSignal.timeout(10000) });
-  if (!response.ok) fail(response.status === 404 ? 'Fichier introuvable' : 'GitHub indisponible (' + response.status + ')');
-  const data=await response.json();
-  if (Array.isArray(data) || data.type !== 'file' || data.size > 200000) fail('Ce fichier ne peut pas être affiché (limite 200 Ko)');
-  return { name:data.name, path:data.path, encoding:data.encoding, content:data.encoding === 'base64' ? Buffer.from(data.content.replace(/\\n/g,''),'base64').toString('utf8') : data.content, htmlUrl:data.html_url };
+  const endpoint = 'https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repoName) + '/contents/' + filePath.split('/').map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(githubBranch(req.query.ref || 'HEAD'));
+  const data=await githubRequest(user.id,endpoint.replace('https://api.github.com',''));
+  if (Array.isArray(data) || data.type !== 'file' || data.size > 200000 || data.encoding !== 'base64' || typeof data.content !== 'string') fail('Ce fichier ne peut pas être affiché : fichier texte requis, 200 Ko maximum.');
+  return { name:data.name, path:data.path, sha:data.sha, encoding:data.encoding, content:data.encoding === 'base64' ? Buffer.from(data.content.replace(/\\n/g,''),'base64').toString('utf8') : data.content, htmlUrl:data.html_url };
 });
+route('post','/github/:owner/:repo/file',async(req,user)=>{
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt');
+  const filePath=String(req.body?.path||'').replace(/^\/+|\/+$/g,'');
+  const content=String(req.body?.content??''), branch=githubBranch(req.body?.branch||'main'), message=String(req.body?.message||'Mise à jour depuis Lunaria').slice(0,200);
+  if(!filePath||filePath.length>500||filePath.split('/').some(p=>!p||p==='..')) fail('Chemin de fichier invalide.');
+  if(content.length>200000) fail('Fichier trop volumineux : limite de 200 Ko.');
+  const base='/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/contents/'+filePath.split('/').map(encodeURIComponent).join('/');
+  const payload={message,content:Buffer.from(content,'utf8').toString('base64'),branch};
+  if(req.body?.sha) payload.sha=String(req.body.sha);
+  const data=await githubRequest(user.id,base,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  return {ok:true,path:data.content?.path||filePath,sha:data.content?.sha||'',commitSha:data.commit?.sha||'',htmlUrl:data.content?.html_url||''};
+});
+route('delete','/github/:owner/:repo/file',async(req,user)=>{
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt');
+  const filePath=String(req.body?.path||''), sha=String(req.body?.sha||''), branch=githubBranch(req.body?.branch||'main');
+  if(!filePath||filePath.length>500||filePath.split('/').some(p=>!p||p==='..')||!/^([a-f0-9]{40})$/i.test(sha)) fail('Fichier ou SHA invalide.');
+  const endpoint='/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/contents/'+filePath.split('/').map(encodeURIComponent).join('/');
+  const data=await githubRequest(user.id,endpoint,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:'Suppression depuis Lunaria : '+filePath,sha,branch})});
+  return {ok:true,commitSha:data.commit?.sha||''};
+});
+
+
+route('get','/github/:owner/:repo/branches',async(req,user)=>{
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt');
+  const data=await githubRequest(user.id,'/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/branches?per_page=100');
+  return {branches:(Array.isArray(data)?data:[]).map(item=>({name:item.name,sha:item.commit?.sha||''}))};
+});
+route('get','/github/:owner/:repo/commits',async(req,user)=>{
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt'), branchName=githubBranch(req.query.branch||'main');
+  const data=await githubRequest(user.id,'/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/commits?sha='+encodeURIComponent(branchName)+'&per_page=20');
+  return {commits:(Array.isArray(data)?data:[]).map(item=>({sha:item.sha,message:item.commit?.message||'',author:item.commit?.author?.name||item.author?.login||'Auteur inconnu',date:item.commit?.author?.date||'',url:item.html_url}))};
+});
+route('get','/github/:owner/:repo/pulls',async(req,user)=>{
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt');
+  const data=await githubRequest(user.id,'/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/pulls?state=open&per_page=50');
+  return {pulls:(Array.isArray(data)?data:[]).map(item=>({number:item.number,title:item.title,head:item.head?.ref||'',base:item.base?.ref||'',url:item.html_url}))};
+});
+route('post','/github/:owner/:repo/pulls',async(req,user)=>{
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt');
+  const title=String(req.body?.title||'').trim().slice(0,200), head=githubBranch(req.body?.head,'Branche source'), base=githubBranch(req.body?.base,'Branche cible'), body=String(req.body?.body||'').slice(0,5000);
+  if(!title||head===base) fail('Titre requis et branches source/cible différentes.');
+  const data=await githubRequest(user.id,'/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/pulls',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,head,base,body})});
+  return {number:data.number,title:data.title,url:data.html_url,state:data.state};
+});
+route('post','/github/:owner/:repo/branches',async(req,user)=>{
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt');
+  const name=String(req.body?.name||'').trim(), base=githubBranch(req.body?.base||'main','Branche de base');
+  if(!/^[A-Za-z0-9._/-]{1,120}$/.test(name)||name.startsWith('/')||name.endsWith('/')||name.includes('..')||name.includes('//')) fail('Nom de branche invalide.');
+  const baseRef=await githubRequest(user.id,'/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/git/ref/heads/'+base.split('/').map(encodeURIComponent).join('/'));
+  await githubRequest(user.id,'/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/git/refs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ref:'refs/heads/'+name,sha:baseRef.object.sha})});
+  return {name,sha:baseRef.object.sha};
+});
+
 
 // ROUTES DES BOTS
 const botsModule = require('./bots');
