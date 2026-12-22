@@ -478,7 +478,7 @@ async function listRemoteBackups(strict=false) {
     const response=await storageRequest('/object/list/'+SUPABASE_BACKUP_BUCKET,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefix:'',limit:100,offset:0,sortBy:{column:'created_at',order:'desc'}})});
     const items=await response.json();
     remoteBackupReady=true;
-    return items.filter(x=>/^lunaria-full-\d{8}T\d{6}Z\.json\.enc$/.test(x.name||'')).map(x=>({name:x.name,createdAt:x.created_at||new Date().toISOString(),size:x.metadata?.size||0,remote:true})).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+    return items.filter(x=>/^lunaria-full-\d{8}T\d{6}(?:\d{3})?Z\.json\.enc$/.test(x.name||'')).map(x=>({name:x.name,createdAt:x.created_at||new Date().toISOString(),size:x.metadata?.size||0,remote:true})).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
   } catch(error) {
     console.error('[Lunaria] Sauvegardes Supabase indisponibles:',error.message);
     if(strict) throw error;
@@ -500,7 +500,7 @@ function readSetting(key, fallback) { const row=db.prepare('SELECT value FROM se
 function writeSetting(key,value) { db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,value); }
 function listBackups() {
   fs.mkdirSync(BACKUP_DIR,{recursive:true});
-  return fs.readdirSync(BACKUP_DIR).filter(name=>/^lunaria-full-\d{8}T\d{6}Z\.json(?:\.enc)?$/.test(name)).map(name=>{const file=path.join(BACKUP_DIR,name),stat=fs.statSync(file);return {name,createdAt:stat.mtime.toISOString(),size:stat.size,encrypted:name.endsWith('.enc'),remote:false};}).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+  return fs.readdirSync(BACKUP_DIR).filter(name=>/^lunaria-full-\d{8}T\d{6}(?:\d{3})?Z\.json(?:\.enc)?$/.test(name)).map(name=>{const file=path.join(BACKUP_DIR,name),stat=fs.statSync(file);return {name,createdAt:stat.mtime.toISOString(),size:stat.size,encrypted:name.endsWith('.enc'),remote:false};}).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
 }
 function restoreSnapshot(snapshot) {
   if(!snapshot || !['lunaria-full-v1','lunaria-full-v2'].includes(snapshot.format)||!snapshot.tables||typeof snapshot.tables!=='object'||Array.isArray(snapshot.tables)) fail('Sauvegarde invalide.');
@@ -538,7 +538,7 @@ async function createFullBackup(reason='manual') {
     const tables={}, tableNames=getBackupTables();
     db.transaction(()=>{for(const table of tableNames) tables[table]=db.prepare('SELECT * FROM "'+table+'"').all();})();
     const snapshot={format:'lunaria-full-v2',createdAt:new Date().toISOString(),reason,tableNames,tableCounts:Object.fromEntries(tableNames.map(table=>[table,tables[table].length])),tables};
-    const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z'); const name='lunaria-full-'+stamp+'.json.enc';
+    const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.(\d{3})Z$/,'$1Z'); const name='lunaria-full-'+stamp+'.json.enc';
     fs.writeFileSync(path.join(BACKUP_DIR,name),encryptBackup(snapshot),{mode:0o600,flag:'wx'});
     // Chiffre aussi les anciennes sauvegardes locales en clair avant de les conserver.
     for(const legacy of listBackups().filter(item=>item.name.endsWith('.json'))) {
@@ -628,7 +628,7 @@ route('get','/owner/system-controls',(req,user)=>{ownerOnly(user);return {lockAp
 route('put','/owner/system-controls',(req,user)=>{ownerOnly(user);const b=req.body||{};writeSetting('app_locked',b.lockApp?'true':'false');writeSetting('bots_locked',b.lockBots?'true':'false');writeSetting('tokens_locked',b.lockTokens?'true':'false');if(b.lockBots){for(const slot of db.prepare('SELECT user_id,slot FROM bot_slots').all())botsModule.stop(slot.user_id,slot.slot);}return {ok:true};});
 route('get','/owner/publications',(req,user)=>{ownerOnly(user);return db.prepare("SELECT s.id,s.title,s.description,s.approved,s.visibility,s.created_at,u.name AS author FROM scripts s JOIN users u ON u.id=s.author_id WHERE s.visibility='community' ORDER BY s.approved ASC,s.id DESC").all();});
 route('put','/owner/publications/:id',(req,user)=>{ownerOnly(user);const id=Number(req.params.id),approved=!!(req.body||{}).approved;if(!db.prepare("SELECT id FROM scripts WHERE id=? AND visibility='community'").get(id))fail('Publication introuvable.');db.prepare('UPDATE scripts SET approved=? WHERE id=?').run(approved?1:0,id);return {ok:true};});
-route('get','/owner/console',async (req,user)=>{ownerOnly(user);const backups=await listAllBackups();return {branding:{name:readSetting('app_name','Lunaria'),background:readSetting('app_background',''),icon:readSetting('app_icon','')},protection:{antiRaid:readSetting('anti_raid','true')==='true',antiBot:readSetting('anti_bot','true')==='true',joinLimit:Number(readSetting('raid_join_limit','8'))||8,windowSeconds:Number(readSetting('raid_window_seconds','20'))||20},backups,intervalHours:Number(readSetting('backup_interval_hours','1'))||1,storage:remoteBackupReady?'supabase':'unavailable'};});
+route('get','/owner/console',async (req,user)=>{ownerOnly(user);const backups=await listAllBackups();return {branding:{name:readSetting('app_name','Lunaria'),background:readSetting('app_background',''),icon:readSetting('app_icon','')},protection:{antiRaid:readSetting('anti_raid','true')==='true',antiBot:readSetting('anti_bot','true')==='true',joinLimit:Number(readSetting('raid_join_limit','8'))||8,windowSeconds:Number(readSetting('raid_window_seconds','20'))||20},backups,intervalHours:Number(readSetting('backup_interval_hours','0.0833333333'))||1,storage:remoteBackupReady?'supabase':'unavailable'};});
 route('put','/owner/console',(req,user)=>{ownerOnly(user);const b=req.body||{},brand=b.branding||{},p=b.protection||{};const name=String(brand.name||'Lunaria').trim().slice(0,32);if(!name)fail('Nom invalide.');
   const image=v=>{if(!v)return '';if(typeof v!=='string'||v.length>3800000||!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(v))fail('Image invalide ou trop volumineuse.');return v;};
   const interval=Number(b.intervalHours);if(![1,6,12,24].includes(interval))fail('Fréquence invalide.');
