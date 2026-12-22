@@ -55,9 +55,25 @@ public class MainActivity extends Activity {
             }
         });
         webView.setWebViewClient(new WebViewClient() {
+            private boolean handleNavigation(Uri uri) {
+                if ("https".equalsIgnoreCase(uri.getScheme()) &&
+                    "lunaria-xbs9.onrender.com".equalsIgnoreCase(uri.getHost())) {
+                    return false;
+                }
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                } catch (Exception ignored) {
+                    // Unknown or unsupported external schemes stay outside the WebView.
+                }
+                return true;
+            }
+
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                String scheme = r.getUrl().getScheme();
-                return !("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme));
+                return handleNavigation(r.getUrl());
+            }
+
+            @Override public boolean shouldOverrideUrlLoading(WebView v, String url) {
+                return handleNavigation(Uri.parse(url));
             }
             @Override public void onPageFinished(WebView v, String url) {
                 webView.setVisibility(View.VISIBLE); errorView.setVisibility(View.GONE);
