@@ -729,8 +729,8 @@ route('get', '/github/:owner/:repo/read', async (req,user) => {
   return { name:data.name, path:data.path, sha:data.sha, encoding:data.encoding, content:data.encoding === 'base64' ? Buffer.from(data.content.replace(/\\n/g,''),'base64').toString('utf8') : data.content, htmlUrl:data.html_url };
 });
 route('post','/github/:owner/:repo/file',async(req,user)=>{
-  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\\.git$/i,''),'Dépôt');
-  const filePath=String(req.body?.path||'').replace(/^\\/+|\\/+$/g,'');
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt');
+  const filePath=String(req.body?.path||'').replace(/^\/+|\/+$/g,'');
   const content=String(req.body?.content??''), branch=githubPart(req.body?.branch||'main','Branche'), message=String(req.body?.message||'Mise à jour depuis Lunaria').slice(0,200);
   if(!filePath||filePath.length>500||filePath.split('/').some(p=>!p||p==='..')) fail('Chemin de fichier invalide.');
   if(content.length>200000) fail('Fichier trop volumineux : limite de 200 Ko.');
@@ -741,7 +741,7 @@ route('post','/github/:owner/:repo/file',async(req,user)=>{
   return {ok:true,path:data.content?.path||filePath,sha:data.content?.sha||'',commitSha:data.commit?.sha||'',htmlUrl:data.content?.html_url||''};
 });
 route('delete','/github/:owner/:repo/file',async(req,user)=>{
-  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\\.git$/i,''),'Dépôt');
+  const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\.git$/i,''),'Dépôt');
   const filePath=String(req.body?.path||''), sha=String(req.body?.sha||''), branch=githubPart(req.body?.branch||'main','Branche');
   if(!filePath||filePath.length>500||filePath.split('/').some(p=>!p||p==='..')||!/^([a-f0-9]{40})$/i.test(sha)) fail('Fichier ou SHA invalide.');
   const endpoint='/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repoName)+'/contents/'+filePath.split('/').map(encodeURIComponent).join('/');
