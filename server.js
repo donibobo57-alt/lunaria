@@ -726,7 +726,7 @@ route('get', '/github/:owner/:repo/read', async (req,user) => {
   const endpoint = 'https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repoName) + '/contents/' + filePath.split('/').map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(githubPart(req.query.ref || 'HEAD', 'Branche'));
   const data=await githubRequest(user.id,endpoint.replace('https://api.github.com',''));
   if (Array.isArray(data) || data.type !== 'file' || data.size > 200000) fail('Ce fichier ne peut pas être affiché (limite 200 Ko)');
-  return { name:data.name, path:data.path, encoding:data.encoding, content:data.encoding === 'base64' ? Buffer.from(data.content.replace(/\\n/g,''),'base64').toString('utf8') : data.content, htmlUrl:data.html_url };
+  return { name:data.name, path:data.path, sha:data.sha, encoding:data.encoding, content:data.encoding === 'base64' ? Buffer.from(data.content.replace(/\\n/g,''),'base64').toString('utf8') : data.content, htmlUrl:data.html_url };
 });
 route('post','/github/:owner/:repo/file',async(req,user)=>{
   const owner=githubPart(req.params.owner,'Propriétaire'), repoName=githubPart(req.params.repo.replace(/\\.git$/i,''),'Dépôt');
