@@ -259,3 +259,5 @@ nav button:focus-visible{outline-offset:-2px}
 .github-toolbar{justify-content:flex-start;padding:12px 0}
 .github-editor .hint,.github-connected+.hint{font-size:12px;opacity:.8}
 @media(max-width:620px){.github-workspace{grid-template-columns:1fr}.github-tree{max-height:180px}.github-code-editor{min-height:280px}}
+
+.github-monaco-mount{height:430px;min-height:280px;overflow:hidden;border-radius:10px;background:#17151e}.github-monaco-mount .github-code-editor{height:100%;min-height:280px}
