@@ -428,6 +428,8 @@ const DBBYTE_BUCKET = process.env.DBBYTE_BUCKET || 'lunaria-backups';
 const DBBYTE_API_URL = 'https://api.dbbyte.com';
 let remoteBackupReady = false;
 let dbbyteBackupReady = false;
+let lastDbbyteBackupAt = 0;
+const DBBYTE_BACKUP_MIN_INTERVAL_MS = 10 * 60 * 1000;
 function supabaseHeaders(extra={}) {
   const key=SUPABASE_KEY;
   if (!key || !(key.startsWith('sb_secret_') || (key.startsWith('eyJ') && key.split('.').length===3))) {
@@ -498,7 +500,7 @@ async function listDbbyteBackups() {
   if(!DBBYTE_API_KEY) return [];
   const all=[]; let cursor=null;
   for(let page=0;page<20;page++) {
-    const query=new URLSearchParams({limit:'100'});
+    const query=new URLSearchParams({limit:'1000'});
     if(cursor) query.set('cursor',cursor);
     const response=await dbbyteRequest('/storage/'+encodeURIComponent(DBBYTE_BUCKET)+'/list?'+query.toString());
     const payload=await response.json();
@@ -511,6 +513,7 @@ async function listDbbyteBackups() {
     cursor=payload.nextCursor||null;
     if(!cursor) break;
   }
+  if(all.length) lastDbbyteBackupAt=Math.max(lastDbbyteBackupAt,...all.map(item=>Date.parse(item.createdAt)||0));
   return all;
 }
 async function listRemoteBackups(strict=false) {
@@ -536,14 +539,15 @@ async function listRemoteBackups(strict=false) {
 async function uploadRemoteBackup(name,snapshot) {
   const objectName=name.endsWith('.json.enc')?name:name+'.enc';
   const encrypted=encryptBackup(snapshot);
+  const dbbyteDue=!!DBBYTE_API_KEY && Date.now()-lastDbbyteBackupAt>=DBBYTE_BACKUP_MIN_INTERVAL_MS;
   const results=await Promise.allSettled([
     SUPABASE_KEY ? (async()=>{await ensureBackupBucket();await storageRequest('/object/'+SUPABASE_BACKUP_BUCKET+'/'+encodeURIComponent(objectName),{method:'POST',headers:{'Content-Type':'application/octet-stream','x-upsert':'true'},body:encrypted});return 'supabase';})() : Promise.reject(new Error('Clé Supabase absente')),
-    DBBYTE_API_KEY ? (async()=>{const form=new FormData();form.append('file',new Blob([encrypted],{type:'application/octet-stream'}),objectName);await dbbyteRequest('/storage/'+encodeURIComponent(DBBYTE_BUCKET)+'/upload?overwrite=true',{method:'POST',body:form});dbbyteBackupReady=true;return 'dbbyte';})() : Promise.reject(new Error('Clé DBByte absente'))
+    dbbyteDue ? (async()=>{const form=new FormData();form.append('file',new Blob([encrypted],{type:'application/octet-stream'}),objectName);await dbbyteRequest('/storage/'+encodeURIComponent(DBBYTE_BUCKET)+'/upload?overwrite=true',{method:'POST',body:form});dbbyteBackupReady=true;return 'dbbyte';})() : Promise.resolve('dbbyte-skipped')
   ]);
-  const succeeded=results.filter(x=>x.status==='fulfilled').map(x=>x.value);
+  const succeeded=results.filter(x=>x.status==='fulfilled' && x.value!=='dbbyte-skipped').map(x=>x.value);
   const failed=results.filter(x=>x.status==='rejected').map(x=>x.reason.message);
   if(!succeeded.length) throw new Error(failed.join(' | ')||'Aucun fournisseur distant configuré.');
-  return {succeeded,failed};
+  return {succeeded,failed,dbbyteSkipped:!!DBBYTE_API_KEY && !dbbyteDue};
 }
 async function downloadRemoteBackup(name,preferredProvider=null) {
   const providers=preferredProvider?[preferredProvider]:['supabase','dbbyte'];
@@ -633,11 +637,13 @@ async function createFullBackup(reason='manual') {
           const verified=await downloadRemoteBackup(name,provider);
           if(verified.format!=='lunaria-full-v2'||verified.createdAt!==snapshot.createdAt||JSON.stringify(verified.tableCounts)!==JSON.stringify(snapshot.tableCounts)) throw new Error('Vérification de contenu incorrecte.');
           verifiedProviders.push(provider);
+          if(provider==='dbbyte') lastDbbyteBackupAt=Date.now();
         } catch(error) { console.error('[Lunaria] Vérification DB distante échouée ('+provider+'):',error.message); }
       }
       if(!verifiedProviders.length) throw new Error('Aucune copie distante n’a pu être relue et vérifiée.');
       remote=true;
       if(uploaded.failed.length) remoteError=uploaded.failed.join(' | ');
+      if(uploaded.dbbyteSkipped) console.log('[Lunaria] Copie DBByte différée pour respecter le quota gratuit ; la copie Supabase reste vérifiée.');
       console.log('[Lunaria] Sauvegarde distante vérifiée sur : '+verifiedProviders.join(', ')+'.');
     } catch(error) { remoteError=error.message; console.error('[Lunaria] Copie distante impossible:',remoteError); }
     if(remote) lastAutomaticBackup=Date.now();
