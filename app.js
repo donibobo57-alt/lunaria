@@ -600,7 +600,8 @@ async function shop(type) {
   </section>`).join('')||'<section>Aucun script pour le moment.</section>')+
   `<section><h2 id="scriptFormTitle">Créer un script</h2><p>Éditeur structuré : les commandes restent des réponses textuelles, le code importé n’est jamais exécuté.</p>
     ${field('title','Titre','')}${field('desc','Description','')}${field('category','Catégorie',type==='protect'?'Sécurité':'Communauté')}${field('scriptIcon','Icône (emoji)','✨')}
-    <label>Script JavaScript Lunaria (.js)<textarea id="code" rows="12" spellcheck="false" placeholder='module.exports = {"commands":[{"name":"salut","reply":"Bienvenue !"}]};' oninput="updateScriptCharacterCount()"></textarea></label>
+    <label>Importer un fichier .js ou .json<input id="scriptFile" type="file" accept=".js,.json,application/json,text/javascript" onchange="loadPublishedScriptFile(event)"></label>
+    <label>Code du script<textarea id="code" rows="12" spellcheck="false" placeholder='module.exports = {"commands":[{"name":"salut","reply":"Bienvenue !"}]};' oninput="updateScriptCharacterCount()"></textarea></label>
     <p>JavaScript Lunaria : syntaxe vérifiée, commandes déclaratives. 100 commandes maximum.</p>
     <label>Publication<select id="visibility" onchange="updateScriptCharacterCount()"><option value="private">Pour soi-même · privé</option><option value="community">Pour la communauté</option></select></label>
     <p id="scriptCharacterCount" class="script-character-count" aria-live="polite">0 / 10 000 caractères</p>
@@ -608,6 +609,17 @@ async function shop(type) {
   ${guide}
   </section>`;
   updateScriptCharacterCount();
+}
+async function loadPublishedScriptFile(event) {
+  const file=event.target.files?.[0];
+  if(!file) return;
+  if(file.size>150000) { say('Fichier trop volumineux (150 Ko maximum).'); event.target.value=''; return; }
+  try {
+    $('code').value=await file.text();
+    if(!$('title').value.trim()) $('title').value=file.name.replace(/\.(js|json)$/i,'');
+    updateScriptCharacterCount();
+    say('Fichier '+file.name+' chargé. Vérifie-le avant de publier.');
+  } catch { say('Impossible de lire ce fichier.'); }
 }
 function toggleScriptSource() {
   const github=$('scriptSource').value==='github';
