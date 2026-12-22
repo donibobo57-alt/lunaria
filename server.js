@@ -66,6 +66,20 @@ function route(method, routePath, handler, open = false) {
       }
 
       const result = await handler(req, user);
+      // Toute mutation métier déclenche une sauvegarde chiffrée vérifiée.
+      // Les connexions/déconnexions seules ne justifient pas un snapshot complet.
+      if (['post', 'put', 'patch', 'delete'].includes(method) &&
+          !['/login', '/logout'].includes(routePath) &&
+          !routePath.startsWith('/owner/backups')) {
+        const backup = await createFullBackup('api-mutation-' + method + '-' + routePath);
+        if (!backup.remote) {
+          lastAutomaticBackup = 0;
+          console.error('[Lunaria] Mutation enregistrée mais sauvegarde distante non confirmée :', routePath, backup.remoteError || backup.message || 'sauvegarde déjà en cours');
+          if (result && typeof result === 'object' && !Array.isArray(result)) {
+            result.backupWarning = 'La sauvegarde distante n’a pas encore été confirmée. Réessaie dans un instant.';
+          }
+        }
+      }
       return res.json(result || { ok: true });
     } catch (error) {
       if (error instanceof HttpError) {
@@ -545,7 +559,8 @@ async function createFullBackup(reason='manual') {
       if(verified.format!=='lunaria-full-v2'||verified.createdAt!==snapshot.createdAt||JSON.stringify(verified.tableCounts)!==JSON.stringify(snapshot.tableCounts)) throw new Error('La vérification de la sauvegarde distante a échoué.');
       remote=true;
     } catch(error) { remoteError=error.message; console.error('[Lunaria] Copie distante impossible:',remoteError); }
-    lastAutomaticBackup=Date.now();
+    if(remote) lastAutomaticBackup=Date.now();
+    else lastAutomaticBackup=0;
     return {ok:true,name,createdAt:snapshot.createdAt,size:fs.statSync(path.join(BACKUP_DIR,name)).size,remote,remoteError,tableCount:tableNames.length,recordCount:Object.values(snapshot.tableCounts).reduce((sum,count)=>sum+count,0),includedTables:tableNames};
   } finally { backupRunning=false; }
 }
@@ -575,9 +590,30 @@ async function bootstrapRemoteBackup() {
     if(!SUPABASE_KEY) throw new Error('Base SQLite neuve et clé de sauvegarde Supabase absente : restauration impossible.');
     const remoteBackups=await listRemoteBackups(true);
     if(remoteBackups.length) {
-      const snapshot=await downloadRemoteBackup(remoteBackups[0].name);
-      restoreSnapshot(snapshot); restored=true;
-      console.log('[Lunaria] Données et sessions restaurées depuis la dernière sauvegarde Supabase chiffrée.');
+      let selected=null, latestValid=null;
+      // Une sauvegarde de démarrage vide ne doit jamais masquer une sauvegarde
+      // antérieure qui contient encore des comptes. On essaie aussi les anciennes
+      // copies si la plus récente est illisible ou incomplète.
+      for(const item of remoteBackups) {
+        try {
+          const candidate=await downloadRemoteBackup(item.name);
+          if(!candidate || !candidate.tables || !Array.isArray(candidate.tables.users)) {
+            throw new Error('Inventaire des comptes absent');
+          }
+          if(!latestValid) latestValid={item,snapshot:candidate};
+          if(candidate.tables.users.length>0) {
+            selected={item,snapshot:candidate};
+            break;
+          }
+        } catch(error) {
+          console.error('[Lunaria] Sauvegarde ignorée pendant la récupération :',item.name,error.message);
+        }
+      }
+      selected=selected || latestValid;
+      if(!selected) throw new Error('Aucune sauvegarde distante vérifiable : la base vide est conservée sans écraser les sauvegardes.');
+      restoreSnapshot(selected.snapshot); restored=true;
+      console.log('[Lunaria] Données restaurées depuis '+selected.item.name+
+        (selected.item.name!==remoteBackups[0].name?' (ancienne sauvegarde non vide choisie pour préserver les comptes).':'.'));
     } else console.log('[Lunaria] Nouvelle installation : aucune sauvegarde distante antérieure.');
   }
   const backup=await createFullBackup(restored?'post-restore-startup':'startup');
@@ -602,7 +638,7 @@ route('put','/owner/console',(req,user)=>{ownerOnly(user);const b=req.body||{},b
 route('post','/owner/backups',(req,user)=>{ownerOnly(user);return createFullBackup('manual');});
 route('post','/owner/backups/restore-latest',async (req,user)=>{ownerOnly(user);return {ok:true,...await restoreLatestBackup(),relogin:true};});
 let lastAutomaticBackup=(()=>{const latest=listBackups()[0];return latest?Date.parse(latest.createdAt):0;})();
-setInterval(async ()=>{try{const interval=(Number(readSetting('backup_interval_hours','1'))||1)*3600000;if(Date.now()-lastAutomaticBackup>=interval){const r=await createFullBackup('automatic');if(r.ok)lastAutomaticBackup=Date.now();}}catch(e){console.error('[Lunaria] Sauvegarde auto échouée:',e.message);}},60000).unref?.();
+setInterval(async ()=>{try{const interval=(Number(readSetting('backup_interval_hours','1'))||1)*3600000;if(Date.now()-lastAutomaticBackup>=interval){const r=await createFullBackup('automatic');if(r.ok && r.remote)lastAutomaticBackup=Date.now();else lastAutomaticBackup=0;}}catch(e){lastAutomaticBackup=0;console.error('[Lunaria] Sauvegarde auto échouée:',e.message);}},60000).unref?.();
 // MODIFIER LE CRÉDIT
 route('put', '/credit', (req, user) => {
   if (user.role !== 'owner') {
