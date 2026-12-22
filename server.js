@@ -667,8 +667,9 @@ async function listAllBackups() {
 }
 async function bootstrapRemoteBackup() {
   let restored=false;
-  if(dbWasNew) {
-    if(!SUPABASE_KEY) throw new Error('Base SQLite neuve et clé de sauvegarde Supabase absente : restauration impossible.');
+  const recoveryNeeded=databaseHealth.status==='degraded';
+  if(dbWasNew || recoveryNeeded) {
+    if(!SUPABASE_KEY) throw new Error('Restauration impossible : clé de chiffrement des sauvegardes absente.');
     const remoteBackups=await listRemoteBackups(true);
     if(remoteBackups.length) {
       let selected=null, latestValid=null;
@@ -690,12 +691,18 @@ async function bootstrapRemoteBackup() {
           console.error('[Lunaria] Sauvegarde ignorée pendant la récupération :',item.name,error.message);
         }
       }
-      selected=selected || latestValid;
-      if(!selected) throw new Error('Aucune sauvegarde distante vérifiable : la base vide est conservée sans écraser les sauvegardes.');
-      restoreSnapshot(selected.snapshot); restored=true;
+      selected=selected || (!recoveryNeeded ? latestValid : null);
+      if(!selected) throw new Error(recoveryNeeded
+        ? 'Base SQLite incohérente et aucune sauvegarde distante vérifiable contenant des comptes : arrêt sans écraser les données.'
+        : 'Aucune sauvegarde distante vérifiable : la base vide est conservée sans écraser les sauvegardes.');
+      restoreSnapshot(selected.snapshot);
+      const verified=checkDatabaseIntegrity();
+      if(verified.status!=='ok') throw new Error('La restauration a été effectuée mais le contrôle SQLite reste en échec.');
+      restored=true;
       console.log('[Lunaria] Données restaurées depuis '+selected.item.name+
         (selected.item.name!==remoteBackups[0].name?' (ancienne sauvegarde non vide choisie pour préserver les comptes).':'.'));
-    } else console.log('[Lunaria] Nouvelle installation : aucune sauvegarde distante antérieure.');
+    } else if(recoveryNeeded) throw new Error('Base SQLite incohérente et aucune sauvegarde distante disponible : arrêt pour protéger les données.');
+    else console.log('[Lunaria] Nouvelle installation : aucune sauvegarde distante antérieure.');
   }
   const backup=await createFullBackup(restored?'post-restore-startup':'startup');
   if(dbWasNew && !backup.remote) throw new Error('La base est neuve mais la sauvegarde distante a échoué : '+(backup.remoteError||backup.message||'erreur inconnue'));
