@@ -238,8 +238,36 @@ async function showCustomBotScripts(slot,terminal='') {
   const bot=slots.find(x=>x.slot===slot);
   $('view').innerHTML=`<section><button class="ghost" onclick="show('Bots')">← Mes bots</button><h2>Scripts JavaScript</h2><p>Bot sélectionné : <strong>${esc(bot?.tag||('Emplacement '+slot))}</strong> · ${bot?.online?'Connecté':'Hors ligne'}</p><p>Limite : 10 000 caractères pour un script associé à un bot (usage privé).</p></section>`+
   (list.map(s=>`<section class="custom-script-card"><div class="bot-slot-head"><strong>${esc(s.title)}</strong><span class="badge">${s.commandCount} commandes</span></div><p>${s.charCount} caractères · ${s.enabled?'Activé':'Désactivé'}</p><button onclick="editCustomBotScript(${slot},${s.id})">Modifier</button><button class="ghost" onclick="deleteCustomBotScript(${slot},${s.id})">Supprimer</button></section>`).join('')||'<section>Aucun script JavaScript associé à ce bot.</section>')+
-  `<section><h3 id="customScriptTitle">Créer un script</h3><label>Nom du script<input id="customScriptName" maxlength="60" placeholder="Ex. Commandes de bienvenue"></label><label>Code JavaScript<textarea id="customJsCode" rows="13" spellcheck="false"></textarea></label><p>Format JavaScript Lunaria : chaque commande peut utiliser "prefix":"!" ( !ping ), "prefix":"?" ( ?ping ), "prefix":"none" ( ping ) ou "prefix":"slash" ( /ping ). Le code arbitraire n’est jamais exécuté sur le serveur partagé.</p><button class="ghost" onclick="checkCustomBotScript(${slot})">Vérifier le code</button><button onclick="saveCustomBotScript(${slot})">Enregistrer et associer au bot</button><div id="customTerminal" class="custom-terminal" role="status">${esc(terminal||'En attente de vérification…')}</div></section>`;
+  `<section><h3 id="customScriptTitle">Créer un script</h3><label>Nom du script<input id="customScriptName" maxlength="60" placeholder="Ex. Commandes de bienvenue"></label><label>Importer un fichier .js ou .json<input id="customScriptFile" type="file" accept=".js,.json,application/json,text/javascript" onchange="loadCustomScriptFile(event)"></label><label>Code JavaScript / JSON<textarea id="customJsCode" rows="13" spellcheck="false" oninput="updateSlashCommandPreview()"></textarea></label><div id="slashCommandPreview" class="custom-terminal" role="status">Aucune commande détectée pour le moment.</div><p>Tu peux coller le code ou importer un fichier. Format accepté : JSON ou module.exports = {"commands":[{"name":"ping","prefix":"slash","reply":"Pong !"}]};. Si le nom commence par /, Lunaria détecte automatiquement le mode slash. Les noms slash suivent les règles Discord : lettres minuscules, chiffres, tirets et tirets bas (pas de @). Le JavaScript arbitraire n’est jamais exécuté sur le serveur partagé.</p><button class="ghost" onclick="checkCustomBotScript(${slot})">Vérifier le code</button><button onclick="saveCustomBotScript(${slot})">Enregistrer et associer au bot</button><div id="customTerminal" class="custom-terminal" role="status">${esc(terminal||'En attente de vérification…')}</div></section>`;
   $('customJsCode').value=customScriptTemplate();
+  updateSlashCommandPreview();
+}
+async function loadCustomScriptFile(event) {
+  const file=event.target.files?.[0];
+  if(!file) return;
+  if(file.size>150000) { say('Fichier trop volumineux (150 Ko maximum).'); event.target.value=''; return; }
+  try {
+    const source=await file.text();
+    $('customJsCode').value=source;
+    updateSlashCommandPreview();
+    say('Fichier '+file.name+' chargé. Vérifie-le avant de l’enregistrer.');
+  } catch(error) { say('Impossible de lire ce fichier.'); }
+}
+function updateSlashCommandPreview() {
+  const node=$('slashCommandPreview'), source=$('customJsCode')?.value||'';
+  if(!node) return;
+  const matches=[...source.matchAll(/(?:["']?name["']?)\s*:\s*["'](\/?[a-zA-Z0-9_@-]{1,40})["']/g)];
+  const commands=[];
+  for(const match of matches) {
+    const raw=match[1], slash=raw.startsWith('/');
+    const name=raw.replace(/^\/+/, '').toLowerCase();
+    if(!name) continue;
+    const prefixMatch=source.slice(Math.max(0,match.index-180),match.index+260).match(/(?:["']?prefix["']?)\s*:\s*["'](slash|!|\?|none)["']/);
+    const prefix=prefixMatch?.[1]||(slash?'slash':'!');
+    const display=prefix==='slash'?'/'+name:prefix==='none'?name:prefix+name;
+    if(!commands.includes(display)) commands.push(display);
+  }
+  node.textContent=commands.length?'Commandes détectées : '+commands.slice(0,100).join(' · '):'Aucune commande détectée. Vérifie le format name / prefix.';
 }
 async function checkCustomBotScript(slot) {
   const terminal=$('customTerminal'); terminal.className='custom-terminal'; terminal.textContent='Vérification de la syntaxe JavaScript…';
@@ -267,6 +295,7 @@ async function editCustomBotScript(slot,id) {
   await showCustomBotScripts(slot); editingCustomScriptId=id;
   $('customScriptName').value=item.title; $('customJsCode').value=item.source;
   $('customScriptTitle').textContent='Modifier : '+item.title;
+  updateSlashCommandPreview();
   $('customJsCode').scrollIntoView({behavior:'smooth',block:'center'});
 }
 async function deleteCustomBotScript(slot,id) {
