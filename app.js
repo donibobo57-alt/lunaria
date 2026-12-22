@@ -154,6 +154,7 @@ async function markAllNotificationsRead() {
 }
 
 async function show(next) {
+  if(next!=='GitHub') disposeGithubEditor();
   page = next;
   if(next!=='Bots' && botUptimeTimer){clearInterval(botUptimeTimer);botUptimeTimer=null;}
   me = await api('/me');
@@ -329,7 +330,7 @@ function renderGithubConnection(state) {
   const target=$('githubConnection'); if(!target)return;
   target.innerHTML=state.connected
     ? '<p class="github-connected">✓ GitHub connecté : <strong>'+esc(state.login)+'</strong></p><button class="ghost" onclick="disconnectGithub()">Déconnecter GitHub</button>'
-    : '<label>Jeton GitHub personnel<input id="githubToken" type="password" autocomplete="off" placeholder="ghp_… ou github_pat_…"></label><p class="hint">Crée un jeton à accès limité sur GitHub avec la permission « Contents : Read and write » pour les dépôts que tu veux gérer. Le jeton est chiffré côté serveur et n’est jamais réaffiché.</p><button onclick="connectGithub()">Connecter GitHub</button>';
+    : '<label>Jeton GitHub personnel<input id="githubToken" type="password" autocomplete="off" placeholder="ghp_… ou github_pat_…"></label><p class="hint">Crée un jeton à accès limité sur GitHub avec la permissions « Contents : Read and write » et « Pull requests : Read and write » pour les dépôts que tu veux gérer. Le jeton est chiffré côté serveur et n’est jamais réaffiché.</p><button onclick="connectGithub()">Connecter GitHub</button>';
 }
 async function connectGithub() {
   const token=$('githubToken')?.value.trim(); if(!token)return say('Colle ton jeton GitHub.');
