@@ -605,6 +605,7 @@ async function shop(type) {
     <label>Publication<select id="visibility" onchange="updateScriptCharacterCount()"><option value="private">Pour soi-même · privé</option><option value="community">Pour la communauté</option></select></label>
     <p id="scriptCharacterCount" class="script-character-count" aria-live="polite">0 / 10 000 caractères</p>
     <button id="scriptSaveButton" onclick="publish('${type}')">Créer le script</button><button class="ghost" onclick="resetScriptEditor('${type}')">Nouveau</button>
+  ${guide}
   </section>`;
   updateScriptCharacterCount();
 }
