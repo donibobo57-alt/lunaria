@@ -318,34 +318,85 @@ async function toggleBotScript(slot,id,installed) {
 }
 
 let githubRepoState = null;
+let githubOpenFile = null;
 async function githubPage() {
-  $('view').innerHTML = `<section><h2>Dépôts GitHub</h2><p>Explore les dépôts publics et consulte leurs fichiers. Les dépôts privés nécessiteront une connexion GitHub sécurisée dans une prochaine étape.</p><label>URL ou nom du dépôt<input id="ghRepo" placeholder="ex. octocat/Hello-World"></label><button onclick="openGithubRepo()">Ouvrir le dépôt</button></section><div id="githubBrowser"></div><div class="github-import-panel"><label>Associer au bot<select id="githubTargetBot"><option value="1">Bot 1</option><option value="2">Bot 2</option><option value="3">Bot 3</option></select></label><button onclick="importGithubCommands()">Importer comme commandes slash</button><p>Importe uniquement les fichiers JavaScript/JSON contenant des commandes Lunaria déclaratives. Le code arbitraire du dépôt n’est jamais exécuté.</p></div>`;
+  $('view').innerHTML = `<section><h2>Espace GitHub</h2><p>Connecte ton compte GitHub pour ouvrir tes dépôts privés ou publics, modifier les fichiers et enregistrer chaque changement sous forme de commit.</p><div id="githubConnection"><p>Vérification de la connexion…</p></div><label>URL ou nom du dépôt<input id="ghRepo" placeholder="proprietaire/nom-du-depot"></label><button onclick="openGithubRepo()">Ouvrir le projet</button></section><div id="githubBrowser"></div>`;
+  try { const state=await api('/github/connection'); renderGithubConnection(state); } catch(error) { const n=$('githubConnection'); if(n)n.textContent=error.message; }
+}
+function renderGithubConnection(state) {
+  const target=$('githubConnection'); if(!target)return;
+  target.innerHTML=state.connected
+    ? '<p class="github-connected">✓ GitHub connecté : <strong>'+esc(state.login)+'</strong></p><button class="ghost" onclick="disconnectGithub()">Déconnecter GitHub</button>'
+    : '<label>Jeton GitHub personnel<input id="githubToken" type="password" autocomplete="off" placeholder="ghp_… ou github_pat_…"></label><p class="hint">Crée un jeton à accès limité sur GitHub avec la permission « Contents : Read and write » pour les dépôts que tu veux gérer. Le jeton est chiffré côté serveur et n’est jamais réaffiché.</p><button onclick="connectGithub()">Connecter GitHub</button>';
+}
+async function connectGithub() {
+  const token=$('githubToken')?.value.trim(); if(!token)return say('Colle ton jeton GitHub.');
+  try { const state=await api('/github/connection',{token}); renderGithubConnection(state); say('GitHub connecté : '+state.login); }
+  catch(error) { say(error.message); }
+}
+async function disconnectGithub() {
+  if(!confirm('Déconnecter GitHub de ton compte Lunaria ?'))return;
+  await api('/github/connection',null,'DELETE'); githubRepoState=null; githubOpenFile=null; await githubPage(); say('GitHub déconnecté.');
 }
 async function openGithubRepo(path = '') {
   const input=$('ghRepo');
-  const raw=input ? input.value.trim() : (githubRepoState ? githubRepoState.name : '');
-  const match=raw.match(/(?:github\.com\/)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i);
+  const raw=input ? input.value.trim() : (githubRepoState ? githubRepoState.fullName : '');
+  const match=raw.match(/(?:github\\.com\\/)?([A-Za-z0-9_.-]+)\\/([A-Za-z0-9_.-]+)/i);
   if(!match) return say('Entre un dépôt au format propriétaire/nom');
-  const owner=match[1], name=match[2].replace(/\.git$/i,'');
-  const meta=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name));
-  const listing=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/files?ref='+encodeURIComponent(meta.defaultBranch)+'&path='+encodeURIComponent(path));
-  githubRepoState={name:meta.name,owner,name,branch:meta.defaultBranch,path};
-  const crumbs=path ? path.split('/') : [];
-  $('githubBrowser').innerHTML=`<section><h3>${esc(meta.name)}</h3><p>${esc(meta.description)}<br>Branche : ${esc(meta.defaultBranch)} · ⭐ ${meta.stars}</p><a href="${esc(meta.htmlUrl)}" target="_blank" rel="noopener">Ouvrir sur GitHub</a><p><button class="ghost" onclick="openGithubRepo('')">Racine</button>${crumbs.map((part,i)=>'<button class="ghost" onclick="openGithubRepo(\''+esc(crumbs.slice(0,i+1).join('/'))+'\')">'+esc(part)+'</button>').join('')}</p>${listing.items.map(item=>{const safePath=encodeURIComponent(item.path).replace(/'/g,'%27');return `<div class="github-file-row"><span>${item.type==='dir'?'📁':'📄'} ${esc(item.name)}</span><button onclick="${item.type==='dir' ? "openGithubRepo(decodeURIComponent('"+safePath+"'))" : "readGithubFile(decodeURIComponent('"+safePath+"'))"}">${item.type==='dir'?'Ouvrir':'Lire'}</button></div>`;}).join('') || '<p>Dossier vide.</p>'}</section><section id="githubFilePreview"><p>Sélectionne un fichier pour le lire.</p></section>`;
-}
-async function importGithubCommands(){
- if(!githubRepoState)return say('Ouvre d’abord un dépôt GitHub.');
- const slot=Number($('githubTargetBot').value);
- if(!confirm('Importer les commandes compatibles du dépôt '+githubRepoState.owner+'/'+githubRepoState.name+' vers le bot '+slot+' ?'))return;
- if(!confirm('Confirmation finale : Lunaria va lire les fichiers du dépôt, convertir les commandes compatibles en commandes slash et les associer à ce bot. Continuer ?'))return;
- try{const result=await api('/bots/'+slot+'/import-github',{owner:githubRepoState.owner,repo:githubRepoState.name,branch:githubRepoState.branch},'POST');say(result.commandCount+' commande(s) importée(s). '+result.filesSkipped+' fichier(s) ignoré(s).');await showCustomBotScripts(slot,'Import GitHub terminé. '+result.commandCount+' commande(s) slash prêtes.');}catch(e){say(e.message||'Import GitHub impossible.');}
+  const owner=match[1], name=match[2].replace(/\\.git$/i,'');
+  try {
+    const meta=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name));
+    const listing=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/files?ref='+encodeURIComponent(meta.defaultBranch)+'&path='+encodeURIComponent(path));
+    githubRepoState={fullName:meta.name,owner,name,branch:meta.defaultBranch,path,private:meta.private};
+    const crumbs=path ? path.split('/') : [];
+    $('githubBrowser').innerHTML=`<section><div class="github-project-head"><div><h3>${esc(meta.name)}</h3><p>${esc(meta.description)}<br>Branche : ${esc(meta.defaultBranch)} · ${meta.private?'Dépôt privé':'Dépôt public'} · ⭐ ${meta.stars}</p></div><a href="${esc(meta.htmlUrl)}" target="_blank" rel="noopener">GitHub ↗</a></div><div class="github-toolbar"><button class="ghost" onclick="openGithubRepo('')">Racine</button>${crumbs.map((part,i)=>'<button class="ghost" onclick="openGithubRepo(\\''+esc(crumbs.slice(0,i+1).join('/'))+'\\')">'+esc(part)+'</button>').join('')}<button onclick="createGithubFile()">+ Nouveau fichier</button></div><div class="github-workspace"><aside class="github-tree">${listing.items.map(item=>{const safe=encodeURIComponent(item.path).replace(/'/g,'%27');return '<button class="github-tree-item" onclick="'+(item.type==='dir'?"openGithubRepo(decodeURIComponent('"+safe+"'))":"readGithubFile(decodeURIComponent('"+safe+"'))")+'">'+(item.type==='dir'?'📁 ':'📄 ')+esc(item.name)+'</button>';}).join('')||'<p>Dossier vide.</p>'}</aside><div class="github-editor" id="githubFilePreview"><p>Sélectionne un fichier ou crée-en un.</p></div></div></section>`;
+  } catch(error) { say(error.message); }
 }
 async function readGithubFile(path) {
   if(!githubRepoState) return;
-  const {owner,name,branch}=githubRepoState;
-  const file=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/read?ref='+encodeURIComponent(branch)+'&path='+encodeURIComponent(path));
+  try {
+    const {owner,name,branch}=githubRepoState;
+    const file=await api('/github/'+encodeURIComponent(owner)+'/'+encodeURIComponent(name)+'/read?ref='+encodeURIComponent(branch)+'&path='+encodeURIComponent(path));
+    githubOpenFile={path:file.path,sha:file.sha||'',content:file.content};
+    const target=$('githubFilePreview'); if(!target)return;
+    const ext=(path.split('.').pop()||'txt').toLowerCase();
+    target.innerHTML='<div class="github-editor-head"><strong>'+esc(file.path)+'</strong><span>'+esc(ext.toUpperCase())+'</span></div><textarea id="githubEditorCode" class="github-code-editor" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea><div class="github-editor-actions"><button onclick="saveGithubFile()">Enregistrer un commit</button><button class="ghost" onclick="renameGithubFile()">Renommer</button><button class="ghost" onclick="deleteGithubFile()">Supprimer</button></div><p class="hint">Le code est stocké dans GitHub. Lunaria ne l’exécute pas automatiquement : l’hébergement du code importé nécessite un environnement d’exécution isolé.</p>';
+    $('githubEditorCode').value=file.content;
+  } catch(error) { say(error.message); }
+}
+async function createGithubFile() {
+  if(!githubRepoState)return;
+  const name=prompt('Nom et chemin du fichier (ex. src/index.js) :'); if(!name)return;
+  const clean=name.trim().replace(/^\\/+|\\/+$/g,'');
+  if(!clean||clean.split('/').some(part=>!part||part==='..'))return say('Chemin invalide.');
+  githubOpenFile={path:(githubRepoState.path?githubRepoState.path+'/':'')+clean,sha:'',content:''};
   const target=$('githubFilePreview');
-  if(target) target.innerHTML='<h3>'+esc(file.path)+'</h3><pre>'+esc(file.content)+'</pre><p>Lecture seule : le code importé n’est jamais exécuté par Lunaria. Utilise « Importer comme commandes slash » pour convertir les fichiers compatibles.</p>';
+  if(target) target.innerHTML='<div class="github-editor-head"><strong>'+esc(githubOpenFile.path)+'</strong><span>NOUVEAU FICHIER</span></div><textarea id="githubEditorCode" class="github-code-editor" spellcheck="false"></textarea><div class="github-editor-actions"><button onclick="saveGithubFile()">Créer et committer</button></div>';
+}
+async function saveGithubFile() {
+  if(!githubRepoState||!githubOpenFile)return;
+  const content=$('githubEditorCode')?.value??'';
+  try {
+    const result=await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/file',{path:githubOpenFile.path,content,sha:githubOpenFile.sha,branch:githubRepoState.branch,message:'Mise à jour depuis Lunaria : '+githubOpenFile.path});
+    githubOpenFile.sha=result.sha; githubOpenFile.content=content; say('Commit enregistré sur GitHub.'); await openGithubRepo(githubRepoState.path);
+    await readGithubFile(githubOpenFile.path);
+  } catch(error) { say(error.message); }
+}
+async function renameGithubFile() {
+  if(!githubRepoState||!githubOpenFile?.sha)return;
+  const next=prompt('Nouveau chemin du fichier :',githubOpenFile.path); if(!next||next===githubOpenFile.path)return;
+  const clean=next.trim().replace(/^\\/+|\\/+$/g,''); if(!clean||clean.split('/').some(part=>!part||part==='..'))return say('Chemin invalide.');
+  try {
+    const content=$('githubEditorCode')?.value??githubOpenFile.content;
+    const created=await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/file',{path:clean,content,branch:githubRepoState.branch,message:'Renommage depuis Lunaria : '+clean});
+    await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/file',{path:githubOpenFile.path,sha:githubOpenFile.sha,branch:githubRepoState.branch},'DELETE');
+    githubOpenFile={path:clean,sha:created.sha,content}; say('Fichier renommé. Deux commits ont été créés.'); await openGithubRepo(''); await readGithubFile(clean);
+  } catch(error) { say(error.message); }
+}
+async function deleteGithubFile() {
+  if(!githubRepoState||!githubOpenFile?.sha||!confirm('Supprimer définitivement ce fichier du dépôt ? GitHub conservera son historique dans les commits.'))return;
+  try { await api('/github/'+encodeURIComponent(githubRepoState.owner)+'/'+encodeURIComponent(githubRepoState.name)+'/file',{path:githubOpenFile.path,sha:githubOpenFile.sha,branch:githubRepoState.branch},'DELETE'); githubOpenFile=null; say('Fichier supprimé du dernier commit.'); await openGithubRepo(''); }
+  catch(error) { say(error.message); }
 }
 
 function field(id, label, value, type = 'text') {
